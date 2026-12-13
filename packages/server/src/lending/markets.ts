@@ -8,7 +8,7 @@ import {
   type CollateralOption,
   type LendingMarketDef,
   type LendingMarketView,
-} from "@firstlight/core";
+} from "@dawn/core";
 import { fetchJson } from "../http";
 import { logger } from "../logger";
 import { cachedJson } from "../redis";

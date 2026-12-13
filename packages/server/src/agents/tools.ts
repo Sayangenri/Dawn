@@ -1,4 +1,4 @@
-import { CHAIN_KEYS, D, checkSpendCaps, formatPrice, isValidAddress, liveBadge, tokenKey, type ChainKey, type OrderType, type TradeStatus, AGENT_ACTIVITIES, AGENT_ACTIVITY_LABELS, type AgentActivity } from "@firstlight/core";
+import { CHAIN_KEYS, D, checkSpendCaps, formatPrice, isValidAddress, liveBadge, tokenKey, type ChainKey, type OrderType, type TradeStatus, AGENT_ACTIVITIES, AGENT_ACTIVITY_LABELS, type AgentActivity } from "@dawn/core";
 import { and, eq, sql } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { AppError } from "../errors";

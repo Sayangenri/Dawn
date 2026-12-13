@@ -1,4 +1,4 @@
-import { D } from "@firstlight/core";
+import { D } from "@dawn/core";
 import { AppError } from "../errors";
 import { lendingMarket, lendingMarkets } from "../lending/markets";
 import { lendingSummary, performLendingAction } from "../lending/service";

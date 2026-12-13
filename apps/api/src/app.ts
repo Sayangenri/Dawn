@@ -2,7 +2,7 @@ import cors from "@fastify/cors";
 import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
 import { createHash } from "node:crypto";
-import { AppError, DexBusyError, GeckoBusyError, HttpError, appOrigins, env, logger, redis } from "@firstlight/server";
+import { AppError, DexBusyError, GeckoBusyError, HttpError, appOrigins, env, logger, redis } from "@dawn/server";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import { ZodError } from "zod";
 import { registerAgentRoutes } from "./routes/agents";

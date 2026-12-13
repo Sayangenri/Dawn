@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 vi.hoisted(() => {
   Object.assign(process.env, {
     NODE_ENV: "test",
-    DATABASE_URL: "postgres://localhost:5432/firstlight_test",
+    DATABASE_URL: "postgres://localhost:5432/dawn_test",
     REDIS_URL: "redis://localhost:6379/15",
     AUTH_MODE: "dev",
     TRADING_MODE: "paper",
@@ -28,7 +28,7 @@ vi.hoisted(() => {
   });
 });
 
-import { ApiClient, ApiError, TERMS_VERSION, tokenKey, type ChainKey, type TokenSnapshot, type TradeCardView } from "@firstlight/core";
+import { ApiClient, ApiError, TERMS_VERSION, tokenKey, type ChainKey, type TokenSnapshot, type TradeCardView } from "@dawn/core";
 import {
   DEX_BACKGROUND_PER_MINUTE,
   DexBusyError,
@@ -53,7 +53,7 @@ import {
   runMigrations,
   schema,
   statsChanged,
-} from "@firstlight/server";
+} from "@dawn/server";
 import { and, eq, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { io as socketClient } from "socket.io-client";
@@ -556,7 +556,7 @@ describe("buying", () => {
   it("won't fill twice if the indexer sees a trade again", async () => {
     const { client } = await loginFunded("idem");
     const { trade } = await buy(client, TOKEN_A, "10");
-    const { applyStatus } = await import("@firstlight/server");
+    const { applyStatus } = await import("@dawn/server");
     await applyStatus(trade.id, { status: "filled", qty: "999", usdIn: "10" });
     const portfolio = await client.portfolio();
     expect(Number(portfolio.open[0]!.qty)).toBeLessThan(10);
@@ -690,7 +690,7 @@ describe("PnL", () => {
 
   it("logs failed trades without touching the position", async () => {
     const { client } = await loginFunded("failer");
-    const { applyStatus } = await import("@firstlight/server");
+    const { applyStatus } = await import("@dawn/server");
     const quote = await client.quote({ chain: "arc", address: TOKEN_A, side: "buy", amountUsd: "10" });
     const trade = await client.executeTrade({ quoteId: quote.id, idempotencyKey: "failer-key-1", confirmed: true });
     await applyStatus(trade.id, { status: "failed", error: "nope" });
@@ -753,7 +753,7 @@ describe("theses", () => {
     await buy(client, TOKEN_A, "100");
     const thesis = await client.createThesis({ chain: "arc", address: TOKEN_A, body: "No anchor in paper mode." });
     expect(thesis.anchor).toBeNull();
-    const { anchorPendingTheses } = await import("@firstlight/server");
+    const { anchorPendingTheses } = await import("@dawn/server");
     expect(await anchorPendingTheses()).toBe(0);
     const proof = await new ApiClient({ baseUrl }).thesisProof(thesis.id);
     expect(proof).toMatchObject({ chainId: 5042, payload: null, hash: null, txHash: null });
@@ -1049,7 +1049,7 @@ describe("live position proof", () => {
   it("writes a change on Solana as a memo against the hash its thesis was anchored under", () => {
     const at = new Date("2026-11-07T00:00:00Z");
     const memo = positionMemo({ id: "11111111-1111-1111-1111-111111111111", action: "trim", heldBps: 6000, priceUsd: "0.012", occurredAt: at }, "a".repeat(64));
-    expect(memo).toBe(`firstlight:position:v1:${"a".repeat(64)}:11111111-1111-1111-1111-111111111111:2:6000:0.012:${at.getTime() / 1000}`);
+    expect(memo).toBe(`dawn:position:v1:${"a".repeat(64)}:11111111-1111-1111-1111-111111111111:2:6000:0.012:${at.getTime() / 1000}`);
     // SPL Memo caps a memo well above this, and short memos keep the relayer's fees down.
     expect(Buffer.byteLength(memo)).toBeLessThan(200);
   });
@@ -1147,7 +1147,7 @@ describe("reputation score", () => {
   it("writes scores to Solana as a memo, in basis points", () => {
     const wallet = "AX262Th9tP2jjm6sUC74GQMvTRCkZe2iaKHwzAGMgAvo";
     const memo = reputationMemo(wallet, { score: 72, winRatePct: 60, avgReturnPct: -12.5, avgDrawdownPct: 8, avgHoldSeconds: 7200, feePct: 0.5, closed: 12 });
-    expect(memo).toBe(`firstlight:reputation:v1:${wallet}:72:6000:-1250:800:7200:50:12`);
+    expect(memo).toBe(`dawn:reputation:v1:${wallet}:72:6000:-1250:800:7200:50:12`);
   });
 
   it("puts short records aside rather than ranking them", async () => {

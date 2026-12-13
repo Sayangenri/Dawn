@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { PACIFICA, PACIFICA_SIGNED_TYPES, SOLANA_PROGRAMS, SOLANA_USDC, type PacificaSignedType } from "@firstlight/core";
+import { PACIFICA, PACIFICA_SIGNED_TYPES, SOLANA_PROGRAMS, SOLANA_USDC, type PacificaSignedType } from "@dawn/core";
 import { AccountRole, address, type Instruction } from "@solana/kit";
 import { AppError } from "../errors";
 import { HttpError, fetchJson } from "../http";

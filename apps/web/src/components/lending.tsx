@@ -11,7 +11,7 @@ import {
   type LendingMarketView,
   type LendingPositionView,
   type LendingSummaryView,
-} from "@firstlight/core";
+} from "@dawn/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";

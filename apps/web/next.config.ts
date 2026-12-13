@@ -19,14 +19,14 @@ const csp = [
   "manifest-src 'self'",
   "base-uri 'self'",
   "form-action 'self'",
-  `frame-ancestors 'self' http://localhost:3100 ${process.env.NEXT_PUBLIC_APP_URL ?? "https://firstlight.onrender.com"} https://auth.privy.io`,
+  `frame-ancestors 'self' http://localhost:3100 ${process.env.NEXT_PUBLIC_APP_URL ?? "https://dawn-markets.onrender.com"} https://auth.privy.io`,
 ].join("; ");
 
 const config: NextConfig = {
   // Dev server only: let the site open on 127.0.0.1 as well as localhost. Next blocks its dev-only
   // requests from any other host, which leaves the page blank. Has no effect on production builds.
   allowedDevOrigins: ["127.0.0.1"],
-  transpilePackages: ["@firstlight/core"],
+  transpilePackages: ["@dawn/core"],
   poweredByHeader: false,
   async headers() {
     return [

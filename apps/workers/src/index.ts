@@ -6,7 +6,7 @@ import {
   checkBody,
   fromBaseUnits,
   type ChainKey,
-  type PriceTick, HOME_CHAIN, HOME_USDC_DECIMALS } from "@firstlight/core";
+  type PriceTick, HOME_CHAIN, HOME_USDC_DECIMALS } from "@dawn/core";
 import {
   CHANNELS,
   DEX_BATCH_SIZE,
@@ -56,7 +56,7 @@ import {
   syncPerps,
   recordTick,
   watchLoanHealth,
-} from "@firstlight/server";
+} from "@dawn/server";
 import { and, eq, gt, inArray, isNull } from "drizzle-orm";
 
 const INSTANCE = randomUUID();

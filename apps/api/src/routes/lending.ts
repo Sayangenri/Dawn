@@ -1,5 +1,5 @@
-import { lendingActionSchema } from "@firstlight/core";
-import { findByUsername, lendingMarket, lendingMarkets, lendingSummary, listLendingActions, notFound, performLendingAction, previewLendingAction } from "@firstlight/server";
+import { lendingActionSchema } from "@dawn/core";
+import { findByUsername, lendingMarket, lendingMarkets, lendingSummary, listLendingActions, notFound, performLendingAction, previewLendingAction } from "@dawn/server";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { requireTrader, requireUser } from "../auth";

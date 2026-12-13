@@ -1,6 +1,6 @@
 "use client";
 
-import { formatPrice, formatUsd, type ChainKey, type OrderType, type OrderView } from "@firstlight/core";
+import { formatPrice, formatUsd, type ChainKey, type OrderType, type OrderView } from "@dawn/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { api, errorMessage } from "@/lib/api";

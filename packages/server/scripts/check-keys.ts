@@ -6,7 +6,7 @@
  * and anything a service sends back is scrubbed of them before it's shown.
  */
 import { createHash, createPrivateKey, createPublicKey } from "node:crypto";
-import { CHAINS, JUPITER_LEND, KAMINO, PACIFICA, SOLANA_USDC, type ChainKey } from "@firstlight/core";
+import { CHAINS, JUPITER_LEND, KAMINO, PACIFICA, SOLANA_USDC, type ChainKey } from "@dawn/core";
 import { PrivyClient } from "@privy-io/node";
 import { privateKeyToAddress } from "viem/accounts";
 import webpush from "web-push";

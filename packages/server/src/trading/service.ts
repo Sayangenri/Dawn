@@ -30,7 +30,7 @@ import {
   type TradeCardView,
   type TradeStatus,
   type TradeView,
-} from "@firstlight/core";
+} from "@dawn/core";
 import { and, desc, eq, gt, inArray, isNull, notInArray, lt, or, sql } from "drizzle-orm";
 import { db, schema, type Db } from "../db/client";
 import { env } from "../env";
@@ -58,7 +58,7 @@ import {
 import { CHANNELS, KEYS, publish, redis } from "../redis";
 import { statsChanged } from "../stats";
 import { applyGuardrails, raceQuotes, withinTolerance, type RaceAlternative } from "../routing/engine";
-import { HOME_CHAIN, HOME_USDC_DECIMALS, SOL_DECIMALS, WSOL_MINT, sellableLamports, stockToken } from "@firstlight/core";
+import { HOME_CHAIN, HOME_USDC_DECIMALS, SOL_DECIMALS, WSOL_MINT, sellableLamports, stockToken } from "@dawn/core";
 import { marketStatus, sharePriceFor } from "../stocks";
 import { loadSigningWallets, performServerStep, serverSigningConfigured, solanaSigningConfigured, type SigningWallets } from "./signer";
 import { gaslessEnabled } from "./sponsor";

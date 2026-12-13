@@ -13,7 +13,7 @@ import {
   positionTier,
   timeAgo,
   type ChainKey,
-  type ThesisView, CHAINS, HOME_CHAIN } from "@firstlight/core";
+  type ThesisView, CHAINS, HOME_CHAIN } from "@dawn/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useEffect, useState } from "react";

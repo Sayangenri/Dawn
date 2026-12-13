@@ -1,6 +1,6 @@
 "use client";
 
-import type { PerpAssetClass } from "@firstlight/core";
+import type { PerpAssetClass } from "@dawn/core";
 import { useStocks } from "./stocks";
 import { TokenIcon } from "./ui";
 

@@ -1,4 +1,4 @@
-import type { ChainKey, NotificationView, UserSummary } from "@firstlight/core";
+import type { ChainKey, NotificationView, UserSummary } from "@dawn/core";
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import webpush from "web-push";
 import { db, schema } from "./db/client";
@@ -40,7 +40,7 @@ function pushUrl(input: NotifyInput): string {
 async function sendPush(userIds: string[], input: NotifyInput) {
   if (!pushReady() || !userIds.length) return;
   const subs = await db().select().from(schema.pushSubscriptions).where(inArray(schema.pushSubscriptions.userId, userIds));
-  const payload = JSON.stringify({ title: "Firstlight", body: input.message, url: pushUrl(input) });
+  const payload = JSON.stringify({ title: "Dawn Markets", body: input.message, url: pushUrl(input) });
   await Promise.all(
     subs.map(async (sub) => {
       try {

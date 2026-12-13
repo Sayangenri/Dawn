@@ -10,7 +10,7 @@ const DOCS: Record<string, Doc> = {
       {
         heading: "What this service is",
         body: [
-          "Firstlight is software for trading tokens from a wallet you control, and for sharing opinions about those tokens. We don't hold your funds, don't pool them, and don't approve withdrawals. Trades execute through third-party routing services and decentralized venues.",
+          "Dawn Markets is software for trading tokens from a wallet you control, and for sharing opinions about those tokens. We don't hold your funds, don't pool them, and don't approve withdrawals. Trades execute through third-party routing services and decentralized venues.",
         ],
       },
       {
@@ -21,10 +21,10 @@ const DOCS: Record<string, Doc> = {
         ],
       },
       {
-        heading: "Who can use Firstlight",
+        heading: "Who can use Dawn Markets",
         body: [
           "You must be 18 or older, and using this service must be lawful where you live.",
-          "Firstlight isn't offered to US persons or to anyone trading from the United States. Tokenized stocks (xStocks) on Solana are only available to people in eligible places outside the US, and leveraged perpetuals are restricted in many places. By accepting these terms you confirm you're not a US person and you're not accessing the service from the US.",
+          "Dawn Markets isn't offered to US persons or to anyone trading from the United States. Tokenized stocks (xStocks) on Solana are only available to people in eligible places outside the US, and leveraged perpetuals are restricted in many places. By accepting these terms you confirm you're not a US person and you're not accessing the service from the US.",
           "It isn't available in countries or regions under US sanctions, or to anyone on a sanctions list.",
           "You confirm all of this when you accept these terms, before you can trade. If any of it stops being true, stop using the service. We can close access for anyone we believe isn't eligible.",
         ],

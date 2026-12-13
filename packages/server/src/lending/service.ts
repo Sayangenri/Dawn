@@ -24,7 +24,7 @@ import {
   type LendingSummaryView,
   type LendingVenue,
   type StockToken,
-} from "@firstlight/core";
+} from "@dawn/core";
 import { and, desc, eq } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { AppError, badRequest, conflict } from "../errors";

@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 vi.hoisted(() => {
   Object.assign(process.env, {
     NODE_ENV: "test",
-    DATABASE_URL: "postgres://localhost:5432/firstlight_test",
+    DATABASE_URL: "postgres://localhost:5432/dawn_test",
     REDIS_URL: "redis://localhost:6379/15",
     AUTH_MODE: "dev",
     TRADING_MODE: "paper",
@@ -13,7 +13,7 @@ vi.hoisted(() => {
   });
 });
 
-import { closeDb, closeRedis, pickTokenTweets, redis, resetEnvForTests, tokenTweets } from "@firstlight/server";
+import { closeDb, closeRedis, pickTokenTweets, redis, resetEnvForTests, tokenTweets } from "@dawn/server";
 
 const SOL = "DKYcjobF7HPtL9RyQBRdeRQ2iWvizpfbgWwPWNXdpump";
 const EVM = "0xd0601ce157db5bdc3162bbac2a2c8af5320d9eec";

@@ -1,6 +1,6 @@
 "use client";
 
-import { timeAgo, type ChainKey, type TrackerPostKind, type TrackerPostView, type TrackerSource } from "@firstlight/core";
+import { timeAgo, type ChainKey, type TrackerPostKind, type TrackerPostView, type TrackerSource } from "@dawn/core";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";

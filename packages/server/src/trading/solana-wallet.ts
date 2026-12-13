@@ -1,4 +1,4 @@
-import { D, SOLANA_PROGRAMS, SOLANA_USDC, USDC_DECIMALS, isSolanaAddress, toBaseUnits } from "@firstlight/core";
+import { D, SOLANA_PROGRAMS, SOLANA_USDC, USDC_DECIMALS, isSolanaAddress, toBaseUnits } from "@dawn/core";
 import { createHash } from "node:crypto";
 import { db, schema } from "../db/client";
 import { AppError, badRequest, conflict } from "../errors";

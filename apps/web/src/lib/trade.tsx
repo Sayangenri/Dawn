@@ -1,6 +1,6 @@
 "use client";
 
-import { ApiError, D, TERMINAL_STATUSES, type ChainKey, type PortfolioView, type QuoteView, type TradeView } from "@firstlight/core";
+import { ApiError, D, TERMINAL_STATUSES, type ChainKey, type PortfolioView, type QuoteView, type TradeView } from "@dawn/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { TradeCardSheet, earnsTradeCard } from "@/components/trade-card";

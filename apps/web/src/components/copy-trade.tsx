@@ -1,6 +1,6 @@
 "use client";
 
-import { COPY_DEFAULT_AMOUNT_USD, COPY_DEFAULT_DAILY_USD, COPY_TRADE_MAX_USD, formatUsd, isPositiveDecimal, type CopySettingView, type UserSummary } from "@firstlight/core";
+import { COPY_DEFAULT_AMOUNT_USD, COPY_DEFAULT_DAILY_USD, COPY_TRADE_MAX_USD, formatUsd, isPositiveDecimal, type CopySettingView, type UserSummary } from "@dawn/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useEffect, useState } from "react";

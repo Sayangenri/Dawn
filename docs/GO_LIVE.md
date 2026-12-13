@@ -1,6 +1,6 @@
 # Going from paper to live
 
-Firstlight runs with no keys: real market data, real routes, simulated fills and a stand-in login. This page lists what it takes to move real money, in order. Every balance is Solana USDC in the user's embedded Solana wallet, and every trade settles back there.
+Dawn Markets runs with no keys: real market data, real routes, simulated fills and a stand-in login. This page lists what it takes to move real money, in order. Every balance is Solana USDC in the user's embedded Solana wallet, and every trade settles back there.
 
 ## 1. Add keys in stages
 
@@ -76,7 +76,7 @@ The workers warn in the logs when the relayer runs low. `pnpm keys:check` prints
 
 ## 4. Switch to live
 
-Set `TRADING_MODE=live` and point `DATABASE_URL` at a fresh `firstlight_live` database, so paper data can never show as real. For a real deployment, also set:
+Set `TRADING_MODE=live` and point `DATABASE_URL` at a fresh `dawn_live` database, so paper data can never show as real. For a real deployment, also set:
 
 ```
 NODE_ENV=production
@@ -134,20 +134,20 @@ Nothing below has run with real funds. Signing, policies and transaction inspect
 
 ## 8. Hosting
 
-Everything runs on Render, as set out in `render.yaml`. Every name there is `firstlight-*`, so this build never touches the Base build's services.
+Everything runs on Render, as set out in `render.yaml`. Every name there is `dawn-markets-*`, so this build never touches the Base build's services.
 
 | Piece | Render service | Notes |
 |---|---|---|
-| `apps/web` | `firstlight` | `NEXT_PUBLIC_*` values are fixed at build time, so changing one needs a rebuild. |
-| `apps/api` | `firstlight-api` | Serves websockets, so it stays always on. |
-| `apps/workers` | `firstlight-workers` | Jobs take a Redis lease, so copies sharing one Redis don't double up. |
-| Redis | `firstlight-redis` | Every key starts with `fl:`. |
+| `apps/web` | `dawn-markets` | `NEXT_PUBLIC_*` values are fixed at build time, so changing one needs a rebuild. |
+| `apps/api` | `dawn-markets-api` | Serves websockets, so it stays always on. |
+| `apps/workers` | `dawn-markets-workers` | Jobs take a Redis lease, so copies sharing one Redis don't double up. |
+| Redis | `dawn-markets-redis` | Every key starts with `dawn:`. |
 | Postgres | Any hosted Postgres, its direct connection | The API and workers migrate on boot. |
 
 To set it up:
 
 1. On Render, choose New > Blueprint and pick this repository.
-2. Add the server's keys to the `firstlight-server` group. Leave out `NODE_ENV`, `APP_ORIGIN`, `API_PORT`, `REDIS_URL`, `DEV_JWT_SECRET`, `AUTH_MODE`, `TRADING_MODE` and `NEXT_PUBLIC_*`.
+2. Add the server's keys to the `dawn-markets-server` group. Leave out `NODE_ENV`, `APP_ORIGIN`, `API_PORT`, `REDIS_URL`, `DEV_JWT_SECRET`, `AUTH_MODE`, `TRADING_MODE` and `NEXT_PUBLIC_*`.
 3. Add the site's address to the allowed domains in the Privy dashboard.
 
 Run only one set of workers per database.

@@ -12,7 +12,7 @@ import {
   type PerpOpenInput,
   type PerpPositionView,
   type PerpSide,
-} from "@firstlight/core";
+} from "@dawn/core";
 import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { env } from "../env";

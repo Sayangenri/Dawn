@@ -7,7 +7,7 @@ import {
   smoothedFailureRate,
   type GuardrailResult,
   type ProviderId,
-} from "@firstlight/core";
+} from "@dawn/core";
 import { and, gt, sql } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { env } from "../env";

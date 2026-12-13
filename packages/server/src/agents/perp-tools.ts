@@ -1,4 +1,4 @@
-import { AGENT_PERP_MAX_LEVERAGE, D, checkSpendCaps, defaultPerpSignal, indicatorSnapshot, perpOrderProblem, type PerpAssetClass, type PerpPositionView } from "@firstlight/core";
+import { AGENT_PERP_MAX_LEVERAGE, D, checkSpendCaps, defaultPerpSignal, indicatorSnapshot, perpOrderProblem, type PerpAssetClass, type PerpPositionView } from "@dawn/core";
 import { AppError } from "../errors";
 import { perpCandles, perpMarket, perpMarkets } from "../perps/markets";
 import { closePerp, listPerps, openPerp, updatePerpTpSl } from "../perps/service";

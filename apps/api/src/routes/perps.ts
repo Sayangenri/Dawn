@@ -5,7 +5,7 @@ import {
   perpSymbolSchema,
   perpTpSlSchema,
   perpWithdrawSchema,
-} from "@firstlight/core";
+} from "@dawn/core";
 import {
   badRequest,
   closePerp,
@@ -19,7 +19,7 @@ import {
   updatePerpMargin,
   updatePerpTpSl,
   withdrawPerpBalance,
-} from "@firstlight/server";
+} from "@dawn/server";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { requireTrader, requireUser } from "../auth";

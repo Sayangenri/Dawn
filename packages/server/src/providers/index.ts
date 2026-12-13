@@ -1,5 +1,5 @@
-import { HOME_CHAIN } from "@firstlight/core";
-import type { ProviderId } from "@firstlight/core";
+import { HOME_CHAIN } from "@dawn/core";
+import type { ProviderId } from "@dawn/core";
 import { flashProvider } from "./flash";
 import { jupiterProvider } from "./jupiter";
 import { lifiProvider } from "./lifi";

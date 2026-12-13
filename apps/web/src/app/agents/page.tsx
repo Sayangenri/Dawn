@@ -1,6 +1,6 @@
 "use client";
 
-import { AGENT_MAX_PER_USER, formatUsd, modelShortName, timeAgo, type PublicAgentView } from "@firstlight/core";
+import { AGENT_MAX_PER_USER, formatUsd, modelShortName, timeAgo, type PublicAgentView } from "@dawn/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";

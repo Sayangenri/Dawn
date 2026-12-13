@@ -10,7 +10,7 @@ import {
   type PerpPositionView,
   type PerpSide,
   type Timeframe,
-} from "@firstlight/core";
+} from "@dawn/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CandlestickSeries,

@@ -1,5 +1,5 @@
 {
-  "name": "@firstlight/server",
+  "name": "@dawn/server",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -17,7 +17,7 @@
     "keys:check": "tsx scripts/check-keys.ts"
   },
   "dependencies": {
-    "@firstlight/core": "workspace:*",
+    "@dawn/core": "workspace:*",
     "@privy-io/node": "^0.38.0",
     "@solana/kit": "^5.1.0",
     "decimal.js": "^10.6.0",

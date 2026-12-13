@@ -1,4 +1,4 @@
-import { type ChainKey } from "@firstlight/core";
+import { type ChainKey } from "@dawn/core";
 import { concat, encodeFunctionData, parseAbi, type Hex } from "viem";
 import { entryPoint07Abi, entryPoint07Address } from "viem/account-abstraction";
 import { env } from "../env";

@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 @theme {
-  /* Firstlight: the last of the night sky, violet dawn, peach sunrise. */
+  /* Dawn Markets: the last of the night sky, violet dawn, peach sunrise. */
   --color-bg: #07060c;
   --color-surface: #0e0d15;
   --color-raised: #17151f;

@@ -1,4 +1,4 @@
-import { type ExecStep } from "@firstlight/core";
+import { type ExecStep } from "@dawn/core";
 import { and, eq, isNull } from "drizzle-orm";
 import { db, schema } from "./db/client";
 import { conflict } from "./errors";

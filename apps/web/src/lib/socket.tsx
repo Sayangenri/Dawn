@@ -1,6 +1,6 @@
 "use client";
 
-import { TERMINAL_STATUSES, tokenKey, type ChainKey, type NotificationView, type PriceTick, type ThesisLive, type ThesisView, type TradeView } from "@firstlight/core";
+import { TERMINAL_STATUSES, tokenKey, type ChainKey, type NotificationView, type PriceTick, type ThesisLive, type ThesisView, type TradeView } from "@dawn/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { io, type Socket } from "socket.io-client";

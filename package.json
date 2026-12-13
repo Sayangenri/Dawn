@@ -1,5 +1,5 @@
 {
-  "name": "firstlight",
+  "name": "dawn-markets",
   "private": true,
   "version": "0.1.0",
   "packageManager": "pnpm@10.12.1",
@@ -7,21 +7,21 @@
     "node": ">=22"
   },
   "scripts": {
-    "dev": "pnpm --parallel --filter @firstlight/api --filter @firstlight/workers --filter @firstlight/web dev",
-    "dev:api": "pnpm --filter @firstlight/api dev",
-    "dev:workers": "pnpm --filter @firstlight/workers dev",
-    "dev:web": "pnpm --filter @firstlight/web dev",
+    "dev": "pnpm --parallel --filter @dawn/api --filter @dawn/workers --filter @dawn/web dev",
+    "dev:api": "pnpm --filter @dawn/api dev",
+    "dev:workers": "pnpm --filter @dawn/workers dev",
+    "dev:web": "pnpm --filter @dawn/web dev",
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",
     "test:unit": "vitest run --project unit",
     "test:integration": "vitest run --project integration",
     "test:live": "vitest run --project live",
-    "db:generate": "pnpm --filter @firstlight/server db:generate",
-    "db:migrate": "pnpm --filter @firstlight/server db:migrate",
-    "privy:policy": "pnpm --filter @firstlight/server privy:policy",
-    "keys:check": "pnpm --filter @firstlight/server keys:check",
-    "agents:policies": "pnpm --filter @firstlight/server agents:policies"
+    "db:generate": "pnpm --filter @dawn/server db:generate",
+    "db:migrate": "pnpm --filter @dawn/server db:migrate",
+    "privy:policy": "pnpm --filter @dawn/server privy:policy",
+    "keys:check": "pnpm --filter @dawn/server keys:check",
+    "agents:policies": "pnpm --filter @dawn/server agents:policies"
   },
   "devDependencies": {
     "typescript": "^5.9.3",

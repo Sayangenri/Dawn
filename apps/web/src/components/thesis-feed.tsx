@@ -1,6 +1,6 @@
 "use client";
 
-import { CHAINS, CHAIN_KEYS, HOME_CHAIN, type ChainKey, type ThesisView } from "@firstlight/core";
+import { CHAINS, CHAIN_KEYS, HOME_CHAIN, type ChainKey, type ThesisView } from "@dawn/core";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useEffect, useState } from "react";

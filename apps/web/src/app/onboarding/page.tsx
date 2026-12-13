@@ -1,6 +1,6 @@
 "use client";
 
-import { formatUsd, usernameSchema } from "@firstlight/core";
+import { formatUsd, usernameSchema } from "@dawn/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";

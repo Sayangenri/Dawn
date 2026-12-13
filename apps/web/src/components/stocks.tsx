@@ -1,6 +1,6 @@
 "use client";
 
-import { STOCK_ORACLE_GAP, formatPrice, formatUsd, stockPriceGap, stockToken, type StockView } from "@firstlight/core";
+import { STOCK_ORACLE_GAP, formatPrice, formatUsd, stockPriceGap, stockToken, type StockView } from "@dawn/core";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { api } from "@/lib/api";

@@ -1,4 +1,4 @@
-import { PROOF_CHAIN, isSolanaAddress } from "@firstlight/core";
+import { PROOF_CHAIN, isSolanaAddress } from "@dawn/core";
 import { and, asc, eq, isNull, lt } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { db, schema } from "./db/client";
@@ -17,7 +17,7 @@ import { isPaperMode } from "./trading/service";
  * in the trading path: a chain problem delays an anchor and never blocks a post or a trade.
  */
 
-export const MEMO_PREFIX = "firstlight";
+export const MEMO_PREFIX = "dawn";
 const MAX_ATTEMPTS = 5;
 /** Below this the relayer could run dry, which only delays anchors, so it warns instead of stopping. */
 const LOW_BALANCE_LAMPORTS = 50_000_000n;

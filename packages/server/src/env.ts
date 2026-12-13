@@ -77,7 +77,7 @@ const schema = z.object({
   /** Pyth Hermes, for share prices. Pyth now requires a key for prices; without one, share prices come from Pacifica's oracle. */
   PYTH_HERMES_URL: z.string().default("https://hermes.pyth.network"),
   PYTH_API_KEY: optional,
-  LIFI_INTEGRATOR: z.string().default("firstlight"),
+  LIFI_INTEGRATOR: z.string().default("dawn-markets"),
   COINGECKO_API_KEY: optional,
   COINGECKO_PLAN: z.enum(["demo", "pro"]).default("demo"),
   /** The key's monthly call credit, spread over the days. Defaults to 10,000 on demo and 100,000 on pro. */

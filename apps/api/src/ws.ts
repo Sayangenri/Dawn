@@ -1,5 +1,5 @@
-import { isChainKey, isValidAddress, tokenKey, type ChainKey, type PriceTick, type ServerEvent, type ThesisLive, type ThesisView } from "@firstlight/core";
-import { CHANNELS, KEYS, appOrigins, db, getPrices, logger, markActive, newSubscriber, redis, schema } from "@firstlight/server";
+import { isChainKey, isValidAddress, tokenKey, type ChainKey, type PriceTick, type ServerEvent, type ThesisLive, type ThesisView } from "@dawn/core";
+import { CHANNELS, KEYS, appOrigins, db, getPrices, logger, markActive, newSubscriber, redis, schema } from "@dawn/server";
 import { and, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { Server, type Socket } from "socket.io";

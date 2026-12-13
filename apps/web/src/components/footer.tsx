@@ -1,6 +1,6 @@
 "use client";
 
-import { formatPct, formatPrice, type TokenListItem } from "@firstlight/core";
+import { formatPct, formatPrice, type TokenListItem } from "@dawn/core";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { api } from "@/lib/api";
@@ -66,7 +66,7 @@ export function Footer() {
             Risk
           </Link>
           {X_URL && (
-            <a href={X_URL} target="_blank" rel="noopener noreferrer" aria-label="Firstlight on X" className="flex items-center text-muted hover:text-ink">
+            <a href={X_URL} target="_blank" rel="noopener noreferrer" aria-label="Dawn Markets on X" className="flex items-center text-muted hover:text-ink">
               <XLogo size={15} />
             </a>
           )}

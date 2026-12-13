@@ -1,6 +1,6 @@
 "use client";
 
-import { formatUsd, PAPER_STARTING_BALANCE_USD } from "@firstlight/core";
+import { formatUsd, PAPER_STARTING_BALANCE_USD } from "@dawn/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import QRCode from "qrcode";
 import { useEffect, useState } from "react";

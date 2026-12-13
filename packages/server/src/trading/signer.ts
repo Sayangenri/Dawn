@@ -1,4 +1,4 @@
-import { CHAINS, D, SOLANA_CAIP2, fromBaseUnits, type ChainKey, type ExecStep, type StepResult } from "@firstlight/core";
+import { CHAINS, D, SOLANA_CAIP2, fromBaseUnits, type ChainKey, type ExecStep, type StepResult } from "@dawn/core";
 import { PrivyClient } from "@privy-io/node";
 import { getBase58Decoder } from "@solana/kit";
 import { eq } from "drizzle-orm";

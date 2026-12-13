@@ -1,4 +1,4 @@
-import { D } from "@firstlight/core";
+import { D } from "@dawn/core";
 import type { ProviderQuote, RouteProvider, RouteRequest, StatusUpdate } from "./types";
 import { isCrossChain } from "./types";
 

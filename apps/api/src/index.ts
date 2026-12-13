@@ -1,4 +1,4 @@
-import { closeDb, closeRedis, env, logger, runMigrations } from "@firstlight/server";
+import { closeDb, closeRedis, env, logger, runMigrations } from "@dawn/server";
 import { buildApp } from "./app";
 import { attachWebsocket } from "./ws";
 

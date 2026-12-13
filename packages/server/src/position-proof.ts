@@ -9,7 +9,7 @@ import {
   type ChainKey,
   type PositionAction,
   type ThesisLive,
-} from "@firstlight/core";
+} from "@dawn/core";
 import { and, asc, eq, gt, gte, inArray, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { MEMO_PREFIX, isThesisSpecificFailure, relayerEnabled, writeOnce } from "./anchoring";
 import { db, schema } from "./db/client";

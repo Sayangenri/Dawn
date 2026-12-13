@@ -11,7 +11,7 @@ import {
   type StockToken,
   type StockView,
   type StocksView,
-} from "@firstlight/core";
+} from "@dawn/core";
 import { env } from "./env";
 import { fetchJson } from "./http";
 import { logger } from "./logger";

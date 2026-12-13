@@ -1,6 +1,6 @@
 "use client";
 
-import { APP_NAME, D, formatUsd } from "@firstlight/core";
+import { APP_NAME, D, formatUsd } from "@dawn/core";
 import { Wordmark } from "./brand";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
@@ -249,7 +249,7 @@ function InstallHint() {
   useEffect(() => {
     let dismissed = false;
     try {
-      dismissed = localStorage.getItem("firstlight.installDismissed") === "1";
+      dismissed = localStorage.getItem("dawn.installDismissed") === "1";
     } catch {
       // Private mode: fall through and show the hint.
     }
@@ -268,7 +268,7 @@ function InstallHint() {
     setAndroidEvent(null);
     setIosHint(false);
     try {
-      localStorage.setItem("firstlight.installDismissed", "1");
+      localStorage.setItem("dawn.installDismissed", "1");
     } catch {
       // Nothing to do: it just shows again next visit.
     }

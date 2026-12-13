@@ -1,6 +1,6 @@
 "use client";
 
-import { HOME_CHAIN, formatPct, type ChainKey, type TokenListItem } from "@firstlight/core";
+import { HOME_CHAIN, formatPct, type ChainKey, type TokenListItem } from "@dawn/core";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { TelegramLogo, XLogo } from "@/components/brand";

@@ -6,7 +6,7 @@ import {
   type TapeTrade,
   type Timeframe,
   type TokenSnapshot,
-} from "@firstlight/core";
+} from "@dawn/core";
 import { env } from "../env";
 import { fetchJson, HttpError } from "../http";
 import { redis } from "../redis";

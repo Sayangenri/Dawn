@@ -1,6 +1,6 @@
 "use client";
 
-import { formatCompactUsd, formatUsd, type StatsBucket } from "@firstlight/core";
+import { formatCompactUsd, formatUsd, type StatsBucket } from "@dawn/core";
 import { useState } from "react";
 
 const value = (b: StatsBucket, field: "volumeUsd" | "revenueUsd") => Number(b[field]);

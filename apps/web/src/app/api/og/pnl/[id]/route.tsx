@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { formatCardPct, formatPrice, pnlCardTier, type TradeCardView } from "@firstlight/core";
+import { formatCardPct, formatPrice, pnlCardTier, type TradeCardView } from "@dawn/core";
 import { ImageResponse } from "next/og";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4100";
@@ -78,7 +78,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
               <path stroke="url(#mark)" strokeWidth="2.4" strokeLinecap="round" d="M20 2.5v4M7.6 7.6l2.8 2.8M32.4 7.6l-2.8 2.8" />
               <rect fill="#f6f4fb" x="2" y="24.6" width="36" height="2.8" rx="1.4" />
             </svg>
-            <div style={{ fontSize: 28, fontWeight: 500, letterSpacing: 1 }}>FIRSTLIGHT</div>
+            <div style={{ fontSize: 28, fontWeight: 500, letterSpacing: 1 }}>DAWN MARKETS</div>
           </div>
           <div style={{ display: "flex", flexDirection: "column" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 16 }}>

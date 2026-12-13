@@ -1,4 +1,4 @@
-import type { Candle, ChainKey, Timeframe, TokenSnapshot } from "@firstlight/core";
+import type { Candle, ChainKey, Timeframe, TokenSnapshot } from "@dawn/core";
 import { redis } from "../redis";
 
 /**

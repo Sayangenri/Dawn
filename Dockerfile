@@ -1,12 +1,12 @@
-# Builds the API or the workers: docker build --build-arg APP=api -t firstlight-api .
+# Builds the API or the workers: docker build --build-arg APP=api -t dawn-markets-api .
 FROM node:22-slim AS build
 ARG APP=api
 WORKDIR /repo
 RUN corepack enable
 COPY . .
-RUN pnpm install --frozen-lockfile --filter "@firstlight/${APP}..."
-RUN pnpm --filter "@firstlight/${APP}" build
-RUN pnpm --filter "@firstlight/${APP}" --prod deploy --legacy /out
+RUN pnpm install --frozen-lockfile --filter "@dawn/${APP}..."
+RUN pnpm --filter "@dawn/${APP}" build
+RUN pnpm --filter "@dawn/${APP}" --prod deploy --legacy /out
 RUN cp -R "apps/${APP}/dist" /out/dist
 
 FROM node:22-slim

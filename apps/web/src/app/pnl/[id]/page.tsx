@@ -1,4 +1,4 @@
-import { formatCardPct, type TradeCardView } from "@firstlight/core";
+import { formatCardPct, type TradeCardView } from "@dawn/core";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";

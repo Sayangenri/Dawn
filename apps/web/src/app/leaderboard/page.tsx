@@ -1,6 +1,6 @@
 "use client";
 
-import { formatPct, formatUsd, timeAgo, type LeaderboardGroup, type LeaderboardNewcomer, type LeaderboardRow } from "@firstlight/core";
+import { formatPct, formatUsd, timeAgo, type LeaderboardGroup, type LeaderboardNewcomer, type LeaderboardRow } from "@dawn/core";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";

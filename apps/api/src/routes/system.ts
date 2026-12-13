@@ -1,5 +1,5 @@
-import { APP_NAME, CAP_DEFAULTS, CHAINS, COPY_BUY_CAP_USD, FLASH_ALLOWANCE, HOME_CHAIN, HOME_USDC, type PublicConfig } from "@firstlight/core";
-import { feePayerAddress, gaslessEnabled, db, env, providerAvailability, redis, schema, serverSigningConfigured } from "@firstlight/server";
+import { APP_NAME, CAP_DEFAULTS, CHAINS, COPY_BUY_CAP_USD, FLASH_ALLOWANCE, HOME_CHAIN, HOME_USDC, type PublicConfig } from "@dawn/core";
+import { feePayerAddress, gaslessEnabled, db, env, providerAvailability, redis, schema, serverSigningConfigured } from "@dawn/server";
 import { sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 

@@ -1,5 +1,5 @@
 {
-  "name": "@firstlight/workers",
+  "name": "@dawn/workers",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -10,8 +10,8 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@firstlight/core": "workspace:*",
-    "@firstlight/server": "workspace:*",
+    "@dawn/core": "workspace:*",
+    "@dawn/server": "workspace:*",
     "drizzle-orm": "^0.45.0"
   },
   "devDependencies": {

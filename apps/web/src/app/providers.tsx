@@ -1,6 +1,6 @@
 "use client";
 
-import { ApiError, type PublicConfig } from "@firstlight/core";
+import { ApiError, type PublicConfig } from "@dawn/core";
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
@@ -90,7 +90,7 @@ function Bootstrap({ children }: { children: ReactNode }) {
       <div className="flex min-h-dvh items-center justify-center p-8 text-center">
         <div>
           <h1 className="text-xl font-semibold">Not available in your region</h1>
-          <p className="mt-2 text-muted">Firstlight can&apos;t be used from your current location.</p>
+          <p className="mt-2 text-muted">Dawn Markets can&apos;t be used from your current location.</p>
         </div>
       </div>
     );

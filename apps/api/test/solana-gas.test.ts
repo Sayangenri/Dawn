@@ -11,7 +11,7 @@ const vault = vi.hoisted(() => {
   const bytes = [...Buffer.from(jwk.d!, "base64url"), ...Buffer.from(jwk.x!, "base64url")];
   Object.assign(process.env, {
     NODE_ENV: "test",
-    DATABASE_URL: "postgres://localhost:5432/firstlight_test",
+    DATABASE_URL: "postgres://localhost:5432/dawn_test",
     REDIS_URL: "redis://localhost:6379/15",
     AUTH_MODE: "dev",
     TRADING_MODE: "live",
@@ -25,7 +25,7 @@ const vault = vi.hoisted(() => {
   return { publicDer: publicKey.export({ format: "der", type: "spki" }) };
 });
 
-import { closeDb, closeRedis, db, ensureSolForTransaction, flashProvider, isSolShortfall, parseSolanaSecretKey, runMigrations, schema, solanaKeyAddress, topUpSol } from "@firstlight/server";
+import { closeDb, closeRedis, db, ensureSolForTransaction, flashProvider, isSolShortfall, parseSolanaSecretKey, runMigrations, schema, solanaKeyAddress, topUpSol } from "@dawn/server";
 import { eq, sql } from "drizzle-orm";
 
 const WALLET = "AX262Th9tP2jjm6sUC74GQMvTRCkZe2iaKHwzAGMgAvo";

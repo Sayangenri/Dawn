@@ -43,7 +43,9 @@ export function Wordmark({ size = 22 }: { size?: number }) {
   return (
     <span className="flex items-center gap-2">
       <LogoMark width={size} />
-      <span className="font-display text-lg font-semibold tracking-tight">firstlight</span>
+      <span className="font-display text-lg tracking-tight">
+        <span className="font-semibold">dawn</span> <span className="font-normal text-muted">markets</span>
+      </span>
     </span>
   );
 }

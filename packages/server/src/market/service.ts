@@ -12,7 +12,7 @@ import {
   type Timeframe,
   type TokenDetail,
   type TokenListItem,
-  type TokenSnapshot, HOME_CHAIN, STOCK_TOKENS } from "@firstlight/core";
+  type TokenSnapshot, HOME_CHAIN, STOCK_TOKENS } from "@dawn/core";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { flashAsset, flashSearch, type FlashSearchHit } from "../providers/flash";

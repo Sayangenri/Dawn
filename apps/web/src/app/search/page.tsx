@@ -1,6 +1,6 @@
 "use client";
 
-import { CHAINS, D, formatUsd, type ChainKey, type TraderResult } from "@firstlight/core";
+import { CHAINS, D, formatUsd, type ChainKey, type TraderResult } from "@dawn/core";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useEffect, useState } from "react";

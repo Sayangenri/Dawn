@@ -1,6 +1,6 @@
 "use client";
 
-import { formatPct, type BasketToken, type TrackerPostView } from "@firstlight/core";
+import { formatPct, type BasketToken, type TrackerPostView } from "@dawn/core";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useCallback, useEffect, useId, useRef, type CSSProperties, type ReactNode } from "react";
@@ -10,8 +10,8 @@ import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import "./landing.css";
 
-/** Colour theme for the landing page: "firstlight" (the brand), "solana" or "fomo". Colours live in landing.css. */
-const THEME: "firstlight" | "solana" | "fomo" = "firstlight";
+/** Colour theme for the landing page: "dawn" (the brand), "solana" or "fomo". Colours live in landing.css. */
+const THEME: "dawn" | "solana" | "fomo" = "dawn";
 
 const CARD_LABEL = "num text-[11px] tracking-[0.14em] uppercase";
 const MUTED = "text-(--c-muted)";
@@ -141,7 +141,7 @@ function Header() {
   const { login } = useAuth();
   return (
     <header className="sol-fade-in relative z-20 mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-5 md:px-8" style={delay(100)}>
-      <Link href="/" aria-label="Firstlight home" className="shrink-0">
+      <Link href="/" aria-label="Dawn Markets home" className="shrink-0">
         <Wordmark />
       </Link>
       <nav aria-label="Sections" className="hidden items-center gap-1 rounded-full border border-white/10 bg-white/[0.03] p-1 backdrop-blur-md lg:flex">
@@ -391,10 +391,10 @@ function Hero() {
         <div ref={right} data-reveal className="text-center lg:order-3 lg:pt-[250px]">
           <p className="font-display text-[34px] leading-[1.04] font-light tracking-[-0.035em] sm:text-[48px] lg:text-[32px] xl:text-[46px]">
             <span className="block whitespace-nowrap">
-              <Words words={[{ text: "see" }, { text: "it" }, { text: "at" }, { text: "first", brand: true }]} start={1100} />
+              <Words words={[{ text: "every" }, { text: "market" }, { text: "opens" }]} start={1100} />
             </span>
             <span className="block whitespace-nowrap">
-              <Words words={[{ text: "light." }, { text: "trade" }, { text: "it." }]} start={1450} />
+              <Words words={[{ text: "at" }, { text: "dawn.", brand: true }]} start={1450} />
             </span>
           </p>
           <a href="#inside" className="sol-in mt-6 inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.05] px-4 py-2 text-[13px] backdrop-blur-md transition-colors hover:border-white/25" style={delay(1800)}>

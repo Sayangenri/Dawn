@@ -12,7 +12,7 @@ import {
   type LeaderboardVersus,
   type Reputation,
   type ReputationComponents,
-  type ReputationView, type ChainKey } from "@firstlight/core";
+  type ReputationView, type ChainKey } from "@dawn/core";
 import { and, asc, desc, eq, gt, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { MEMO_PREFIX, isThesisSpecificFailure, relayerAddress, relayerEnabled, writeOnce } from "./anchoring";
 import { db, schema } from "./db/client";

@@ -1,6 +1,6 @@
 "use client";
 
-import { formatUsd, type LendingAction, type LendingMarketView } from "@firstlight/core";
+import { formatUsd, type LendingAction, type LendingMarketView } from "@dawn/core";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";

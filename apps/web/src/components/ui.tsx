@@ -1,6 +1,6 @@
 "use client";
 
-import { CHAINS, formatPct, type ChainKey, type UserSummary } from "@firstlight/core";
+import { CHAINS, formatPct, type ChainKey, type UserSummary } from "@dawn/core";
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";

@@ -18,7 +18,7 @@ import {
   type QuoteView,
   type ThesisView,
   type TokenDetail,
-} from "@firstlight/core";
+} from "@dawn/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";

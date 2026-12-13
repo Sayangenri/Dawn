@@ -8,7 +8,7 @@ let client: Redis | undefined;
  * (or anything else) without either reading the other's caches, leases or quotes. ioredis adds it to keys,
  * but not to pub/sub channel names, so CHANNELS carries it by hand.
  */
-export const REDIS_PREFIX = "fl:";
+export const REDIS_PREFIX = "dawn:";
 
 export function redis(): Redis {
   if (!client) client = new Redis(env().REDIS_URL, { maxRetriesPerRequest: 3, lazyConnect: false, keyPrefix: REDIS_PREFIX });

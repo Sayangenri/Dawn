@@ -1,6 +1,6 @@
 "use client";
 
-import { D, formatUsd, stockToken } from "@firstlight/core";
+import { D, formatUsd, stockToken } from "@dawn/core";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { DesksSwitch } from "@/components/lending";

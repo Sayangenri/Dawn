@@ -1,4 +1,4 @@
-import { chainKeySchema, isValidAddress, normalizeAddress, timeframeSchema, type ChainKey } from "@firstlight/core";
+import { chainKeySchema, isValidAddress, normalizeAddress, timeframeSchema, type ChainKey } from "@dawn/core";
 import {
   getPublicStats,
   listTrackerPosts,
@@ -17,7 +17,7 @@ import {
   positionForToken,
   searchTokens,
   stocksView,
-} from "@firstlight/server";
+} from "@dawn/server";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { requireUser } from "../auth";

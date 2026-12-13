@@ -1,6 +1,6 @@
 "use client";
 
-import { CHAINS, type ExecStep, type StepResult } from "@firstlight/core";
+import { CHAINS, type ExecStep, type StepResult } from "@dawn/core";
 import {
   PrivyProvider,
   useExportWallet,

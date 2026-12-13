@@ -1,6 +1,6 @@
 "use client";
 
-import { formatPrice, type PerpPositionView } from "@firstlight/core";
+import { formatPrice, type PerpPositionView } from "@dawn/core";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useParams } from "next/navigation";

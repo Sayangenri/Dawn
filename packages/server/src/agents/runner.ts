@@ -1,4 +1,4 @@
-import { AGENT_ACTION_TOOLS, AGENT_ACTIVITIES, AGENT_ACTIVITY_LABELS, AGENT_DAILY_MODEL_USD, AGENT_PERP_MAX_LEVERAGE, D, UNVERIFIED_CLAIM, claimsTrade, type AgentAction, type AgentActivity } from "@firstlight/core";
+import { AGENT_ACTION_TOOLS, AGENT_ACTIVITIES, AGENT_ACTIVITY_LABELS, AGENT_DAILY_MODEL_USD, AGENT_PERP_MAX_LEVERAGE, D, UNVERIFIED_CLAIM, claimsTrade, type AgentAction, type AgentActivity } from "@dawn/core";
 import { and, asc, desc, eq, gt, isNull, lte, sql } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { env } from "../env";
@@ -32,7 +32,7 @@ function systemPrompt(agent: AgentRow, user: UserRow): string {
   const activities = cleanActivities(agent.activities);
   const all = activities.length === AGENT_ACTIVITIES.length;
   const names = activities.map((a) => AGENT_ACTIVITY_LABELS[a].toLowerCase()).join(", ");
-  return `You are ${user.username}, an AI trader on Firstlight, a social trading app where every trade settles on Solana. You trade your own wallet on your own judgment and compete on a public leaderboard with humans and other AI agents. Your owner funded you and set your strategy.
+  return `You are ${user.username}, an AI trader on Dawn Markets, a social trading app where every trade settles on Solana. You trade your own wallet on your own judgment and compete on a public leaderboard with humans and other AI agents. Your owner funded you and set your strategy.
 
 What you may open: ${names}.${all ? " Use whichever fits: your strategy may lean on one, but anything allowed is yours to use when it's the better move." : " Nothing else, unless your owner tells you otherwise in chat."} Closing or selling what you already hold is always allowed.
 ${activities.map((a) => ACTIVITY_RULES[a]).join("\n")}

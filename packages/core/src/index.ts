@@ -17,7 +17,7 @@ export * from "./types";
 export * from "./schemas";
 export * from "./api";
 
-export const APP_NAME = "Firstlight";
+export const APP_NAME = "Dawn Markets";
 export const APP_TAGLINE = "Trade anything. Settle on Solana.";
 export const COPY_BUY_CAP_USD = "100";
 /** Copy trading's limits. The per-trade cap matches copy buys, so followers can't become one trader's exit liquidity. */

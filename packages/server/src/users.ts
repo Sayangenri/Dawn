@@ -20,7 +20,7 @@ import {
   type UserSummary,
   type WalletView,
   TERMS_VERSION,
-} from "@firstlight/core";
+} from "@dawn/core";
 import { and, desc, eq, inArray, isNotNull, isNull, sql, or } from "drizzle-orm";
 import { db, schema } from "./db/client";
 import { env } from "./env";

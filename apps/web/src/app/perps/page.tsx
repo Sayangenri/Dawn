@@ -1,6 +1,6 @@
 "use client";
 
-import { formatPrice, type PerpAssetClass } from "@firstlight/core";
+import { formatPrice, type PerpAssetClass } from "@dawn/core";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";

@@ -1,6 +1,6 @@
 "use client";
 
-import { REPLY_MAX_LENGTH, timeAgo } from "@firstlight/core";
+import { REPLY_MAX_LENGTH, timeAgo } from "@dawn/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useParams } from "next/navigation";

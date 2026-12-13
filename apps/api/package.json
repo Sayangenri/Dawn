@@ -1,5 +1,5 @@
 {
-  "name": "@firstlight/api",
+  "name": "@dawn/api",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -10,8 +10,8 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@firstlight/core": "workspace:*",
-    "@firstlight/server": "workspace:*",
+    "@dawn/core": "workspace:*",
+    "@dawn/server": "workspace:*",
     "@fastify/cors": "^11.0.0",
     "@fastify/helmet": "^13.0.0",
     "@fastify/rate-limit": "^10.3.0",

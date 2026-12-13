@@ -12,9 +12,9 @@ const display = Space_Grotesk({ subsets: ["latin"], weight: ["300", "400", "500"
 
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3100"),
-  title: { default: "Firstlight", template: "%s · Firstlight" },
+  title: { default: "Dawn Markets", template: "%s · Dawn Markets" },
   description: "Trade any token, tokenized stock or perp from one USDC balance that settles on Solana, with thesis posts pinned to the chart by people who actually hold.",
-  appleWebApp: { capable: true, title: "Firstlight", statusBarStyle: "black-translucent" },
+  appleWebApp: { capable: true, title: "Dawn Markets", statusBarStyle: "black-translucent" },
   icons: { icon: "/brand/icon-192.png", apple: "/brand/icon-180.png" },
 };
 

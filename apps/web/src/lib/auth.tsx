@@ -1,6 +1,6 @@
 "use client";
 
-import type { ExecStep, PublicConfig, StepResult } from "@firstlight/core";
+import type { ExecStep, PublicConfig, StepResult } from "@dawn/core";
 import dynamic from "next/dynamic";
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, setTokenGetter } from "./api";
@@ -39,7 +39,7 @@ export function AuthContextProvider({ value, children }: { value: AuthValue; chi
 // Privy loads only when configured, so dev mode never pulls its bundle or needs an app id.
 const PrivyAuth = dynamic(() => import("./privy-auth").then((m) => m.PrivyAuth), { ssr: false });
 
-const DEV_TOKEN_KEY = "firstlight.devToken";
+const DEV_TOKEN_KEY = "dawn.devToken";
 
 const noWallet: WalletActions = {
   addSigner: async () => {},

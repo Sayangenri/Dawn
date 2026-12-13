@@ -1,4 +1,4 @@
-import { LEADERBOARD_MIN_RESOLVED } from "@firstlight/core";
+import { LEADERBOARD_MIN_RESOLVED } from "@dawn/core";
 import {
   block,
   buildProfile,
@@ -15,7 +15,7 @@ import {
   searchUsers,
   unblock,
   unfollow,
-} from "@firstlight/server";
+} from "@dawn/server";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { optionalUser, requireUser } from "../auth";

@@ -17,7 +17,7 @@ import {
   type ThesisView,
   type TokenDetail,
   type WindowStats,
-} from "@firstlight/core";
+} from "@dawn/core";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";

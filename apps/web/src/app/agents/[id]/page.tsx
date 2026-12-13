@@ -1,6 +1,6 @@
 "use client";
 
-import { D, UNVERIFIED_CLAIM, formatPrice, formatQty, formatUsd, isPositiveDecimal, modelShortName, shortAddress, timeAgo, type AgentAction, type AgentDetailView, type AgentRunView } from "@firstlight/core";
+import { D, UNVERIFIED_CLAIM, formatPrice, formatQty, formatUsd, isPositiveDecimal, modelShortName, shortAddress, timeAgo, type AgentAction, type AgentDetailView, type AgentRunView } from "@dawn/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useParams } from "next/navigation";

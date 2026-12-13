@@ -5,7 +5,7 @@ import {
   pushSubscribeSchema,
   updateProfileSchema,
   type BalanceView,
-} from "@firstlight/core";
+} from "@dawn/core";
 import {
   acceptTerms,
   AppError,
@@ -24,7 +24,7 @@ import {
   submitSignedSolanaTx,
   CHANNELS,
   publish,
-} from "@firstlight/server";
+} from "@dawn/server";
 import { and, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";

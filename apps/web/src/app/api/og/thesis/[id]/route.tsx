@@ -1,4 +1,4 @@
-import { CHAINS, formatCompactUsd, formatPct, formatPrice, type ThesisView } from "@firstlight/core";
+import { CHAINS, formatCompactUsd, formatPct, formatPrice, type ThesisView } from "@dawn/core";
 import { ImageResponse } from "next/og";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4100";
@@ -30,7 +30,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
             <div style={{ color: "#f5f4f7", fontWeight: 600 }}>{t.author.username}</div>
             <div style={{ display: "flex" }}>{detail}</div>
           </div>
-          <div style={{ color: "#b8a2ff", fontWeight: 700 }}>firstlight</div>
+          <div style={{ color: "#b8a2ff", fontWeight: 700 }}>dawn markets</div>
         </div>
       </div>
     ),

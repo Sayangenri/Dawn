@@ -1,4 +1,4 @@
-# Firstlight
+# Dawn Markets
 
 **Trade anything. Settle on Solana.**
 
@@ -6,12 +6,12 @@ A browser-only, non-custodial social trading app. Sign in with Google and hold o
 
 The app name lives in `APP_NAME` in `packages/core/src/index.ts`, plus the layout metadata, manifest and share cards. This repository is the Solana build. It shares its product with a separate Base build and is kept apart from it on purpose:
 
-- packages are `@firstlight/*`
-- Redis keys start with `fl:`
+- packages are `@dawn/*`
+- Redis keys start with `dawn:`
 - ports are 3100 (web) and 4100 (api)
-- the local databases are `firstlight_*`
-- Docker's project is `firstlight` on ports 5433 and 6380
-- Render services are `firstlight-*`
+- the local databases are `dawn_*`
+- Docker's project is `dawn-markets` on ports 5433 and 6380
+- Render services are `dawn-markets-*`
 
 ## What runs where
 
@@ -40,7 +40,7 @@ cp .env.example .env
 ```
 
 ```bash
-createdb firstlight_dev
+createdb dawn_dev
 ```
 
 ```bash
@@ -49,7 +49,7 @@ pnpm dev
 
 Open http://localhost:3100. To add real keys, paste them into `.env` and run `pnpm keys:check`. It tests each key with read-only calls and never prints a value. [docs/GO_LIVE.md](docs/GO_LIVE.md) gives the order to add them in.
 
-If you'd rather not install Postgres and Redis, `docker compose up -d` starts both. Then set `DATABASE_URL=postgres://firstlight:firstlight@localhost:5433/firstlight_dev` and `REDIS_URL=redis://localhost:6380`.
+If you'd rather not install Postgres and Redis, `docker compose up -d` starts both. Then set `DATABASE_URL=postgres://dawn:dawn@localhost:5433/dawn_dev` and `REDIS_URL=redis://localhost:6380`.
 
 ## How it fits together
 
@@ -99,7 +99,7 @@ pnpm test:live
 ```
 
 - **Unit:** PnL, scoring, guardrails, content filter, inspection of Flash's Solana transactions, Solana policy rules, Pacifica message signing, lot and tick rounding, Kamino health math, the Solana gas vault and SOL top-ups. Jupiter's pre-sign check (programs, signers, transfers out, and a simulation of balances and payer cost) runs against a real RPC, so it isn't unit-tested.
-- **Integration:** full flows against real Postgres and Redis, using a `firstlight_test` database (`createdb firstlight_test`). Covers onboarding, trades, caps, idempotency, theses, proofs, moderation, leaderboard, rate limits, geo-block, websocket isolation, Solana withdrawals and AI agents.
+- **Integration:** full flows against real Postgres and Redis, using a `dawn_test` database (`createdb dawn_test`). Covers onboarding, trades, caps, idempotency, theses, proofs, moderation, leaderboard, rate limits, geo-block, websocket isolation, Solana withdrawals and AI agents.
 - **Live:** read-only checks against Solana RPC, Jupiter, Pacifica, Kamino, Jupiter Lend, DexScreener, GeckoTerminal, LI.FI and Flash. They don't sign anything or move funds.
 
 ## Docs

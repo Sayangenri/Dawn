@@ -1,6 +1,6 @@
 # Status: the Solana build
 
-What's verified in Firstlight, what isn't, and where it departs from the Base build it came from. Status labels:
+What's verified in Dawn Markets, what isn't, and where it departs from the Base build it came from. Status labels:
 
 - **Verified**: run for real, by a test or against a live API.
 - **Built, unverified**: written and type-checked against the real API or SDK, but it needs your keys or real funds to run.
@@ -24,7 +24,7 @@ What's verified in Firstlight, what isn't, and where it departs from the Base bu
 
 | Section | Status | Notes |
 |---|---|---|
-| Branding and isolation | Verified | Firstlight name and palette, `@firstlight/*` packages, `fl:` Redis prefix, ports 3100/4100, `firstlight-*` Render services and Docker project. Nothing is shared with the Base build. |
+| Branding and isolation | Verified | Dawn Markets name and palette, `@dawn/*` packages, `dawn:` Redis prefix, ports 3100/4100, `dawn-markets-*` Render services and Docker project. Nothing is shared with the Base build. |
 | Server, API and workers | Verified by type check and unit tests | All packages type-check. The unit suite passes. |
 | Integration tests | Type-checked, not run here | They need Postgres and Redis, which weren't running on the machine this was built on. Run `pnpm test:integration` before going live. |
 | Solana swaps (Jupiter) | Built, unverified with funds | Programs, signers, transfers and a simulation of balances and payer cost are checked before anyone signs. |

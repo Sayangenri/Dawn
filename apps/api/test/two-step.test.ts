@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 vi.hoisted(() => {
   Object.assign(process.env, {
     NODE_ENV: "test",
-    DATABASE_URL: "postgres://localhost:5432/firstlight_test",
+    DATABASE_URL: "postgres://localhost:5432/dawn_test",
     REDIS_URL: "redis://localhost:6379/15",
     AUTH_MODE: "dev",
     TRADING_MODE: "live",
@@ -35,8 +35,8 @@ vi.mock("../../../packages/server/src/onchain", async (original) => ({
   homeUsdcBalance: async () => 100_000_000n,
 }));
 
-import { FLASH_ALLOWANCE, HOME_USDC, TWO_STEP_CONNECTORS, toBaseUnits } from "@firstlight/core";
-import { KEYS, applyGuardrails, closeDb, closeRedis, db, executeTrade, flashProvider, isTwoStep, pollActiveTrades, redis, runMigrations, schema, type TwoStepRoute } from "@firstlight/server";
+import { FLASH_ALLOWANCE, HOME_USDC, TWO_STEP_CONNECTORS, toBaseUnits } from "@dawn/core";
+import { KEYS, applyGuardrails, closeDb, closeRedis, db, executeTrade, flashProvider, isTwoStep, pollActiveTrades, redis, runMigrations, schema, type TwoStepRoute } from "@dawn/server";
 import { and, eq, isNull, sql } from "drizzle-orm";
 
 const WALLET = "0xd3be5751936348f00fd2721487813c64fbe37618";

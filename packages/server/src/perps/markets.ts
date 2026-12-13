@@ -1,4 +1,4 @@
-import { PACIFICA, pacificaAssetClass, type PerpAssetClass, type PerpMarketView } from "@firstlight/core";
+import { PACIFICA, pacificaAssetClass, type PerpAssetClass, type PerpMarketView } from "@dawn/core";
 import { env } from "../env";
 import { logger } from "../logger";
 import { cachedJson, redis } from "../redis";

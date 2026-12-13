@@ -1,6 +1,6 @@
 // Caches the app shell for fast starts and offline fallback, and handles web push.
 // API calls and market data are never cached here: stale prices in a trading app are worse than none.
-const CACHE = "firstlight-shell-v1";
+const CACHE = "dawn-shell-v1";
 const SHELL = ["/offline"];
 
 self.addEventListener("install", (event) => {
@@ -45,7 +45,7 @@ self.addEventListener("fetch", (event) => {
 });
 
 self.addEventListener("push", (event) => {
-  let data = { title: "Firstlight", body: "", url: "/" };
+  let data = { title: "Dawn Markets", body: "", url: "/" };
   try {
     data = { ...data, ...event.data.json() };
   } catch {

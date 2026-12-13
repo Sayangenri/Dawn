@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 vi.hoisted(() => {
   Object.assign(process.env, {
     NODE_ENV: "test",
-    DATABASE_URL: "postgres://localhost:5432/firstlight_test",
+    DATABASE_URL: "postgres://localhost:5432/dawn_test",
     REDIS_URL: "redis://localhost:6379/15",
     AUTH_MODE: "dev",
     TRADING_MODE: "paper",
@@ -28,8 +28,8 @@ vi.hoisted(() => {
   });
 });
 
-import { AGENT_MAX_PER_USER, ApiClient, ApiError, TERMS_VERSION, isSolanaAddress, tokenKey, type AgentDetailView, type ChainKey, type TokenSnapshot } from "@firstlight/core";
-import { KEYS, closeDb, closeRedis, db, isOpenSourceModel, pollActiveTrades, redis, runAgents, runMigrations, schema, toModelViews } from "@firstlight/server";
+import { AGENT_MAX_PER_USER, ApiClient, ApiError, TERMS_VERSION, isSolanaAddress, tokenKey, type AgentDetailView, type ChainKey, type TokenSnapshot } from "@dawn/core";
+import { KEYS, closeDb, closeRedis, db, isOpenSourceModel, pollActiveTrades, redis, runAgents, runMigrations, schema, toModelViews } from "@dawn/server";
 import { eq, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "../src/app";

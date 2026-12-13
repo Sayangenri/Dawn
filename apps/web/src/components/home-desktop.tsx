@@ -1,6 +1,6 @@
 "use client";
 
-import { D, cleanAmountInput, formatCompactUsd, formatPrice, formatQty, formatUsd, parseAmountInput, type ChainKey, type PositionView, type TokenListItem, HOME_CHAIN } from "@firstlight/core";
+import { D, cleanAmountInput, formatCompactUsd, formatPrice, formatQty, formatUsd, parseAmountInput, type ChainKey, type PositionView, type TokenListItem, HOME_CHAIN } from "@dawn/core";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -18,7 +18,7 @@ import { Button, ChainLogo, EmptyState, LiveNumber, Pct, PillFilter, RowSkeleton
 import { TokenFilters, applyMarketFilters, useMarketFilters } from "./token-filters";
 
 const LIVE_ROWS = 20;
-const QUICK_BUY_KEY = "firstlight.quickBuy";
+const QUICK_BUY_KEY = "dawn.quickBuy";
 const TABLE_COLUMNS = "grid-cols-[minmax(150px,1.6fr)_repeat(4,minmax(72px,1fr))_76px]";
 
 function TokenWithChain({ symbol, imageUrl, chain, size = 34 }: { symbol: string; imageUrl: string | null; chain: ChainKey; size?: number }) {

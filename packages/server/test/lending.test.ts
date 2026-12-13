@@ -10,7 +10,7 @@ import {
   pacificaAssetClass,
   roundToLot,
   roundToTick,
-} from "@firstlight/core";
+} from "@dawn/core";
 import { describe, expect, it, vi } from "vitest";
 
 vi.hoisted(() => {

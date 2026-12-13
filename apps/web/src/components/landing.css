@@ -2,8 +2,8 @@
 
 /* Colour themes. Pick one with THEME in landing.tsx. --rgb-* are "r g b" triplets for glows. */
 
-/* Firstlight, the brand: night sky going violet, then the peach of the sun coming up. */
-.theme-firstlight {
+/* Dawn Markets, the brand: night sky going violet, then the peach of the sun coming up. */
+.theme-dawn {
   --c-bg: #07060c;
   --c-card: #0e0d15;
   --c-phone: #11101a;

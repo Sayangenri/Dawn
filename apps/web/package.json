@@ -1,5 +1,5 @@
 {
-  "name": "@firstlight/web",
+  "name": "@dawn/web",
   "version": "0.1.0",
   "private": true,
   "scripts": {
@@ -9,7 +9,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@firstlight/core": "workspace:*",
+    "@dawn/core": "workspace:*",
     "@privy-io/react-auth": "^3.51.0",
     "@solana-program/memo": "^0.10.0",
     "@solana-program/system": "^0.10.0",

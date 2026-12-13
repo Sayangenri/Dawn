@@ -18,7 +18,7 @@ import {
   type ReplyView,
   type ThesisView,
   type TokenRef,
-} from "@firstlight/core";
+} from "@dawn/core";
 import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, lte, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { db, schema } from "./db/client";
 import { AppError, badRequest, conflict, forbidden, notFound, unprocessable } from "./errors";

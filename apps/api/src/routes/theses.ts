@@ -1,4 +1,4 @@
-import { createReplySchema, createThesisSchema, isValidAddress, listThesesSchema, reportSchema, type ThesisProof, type ChainKey } from "@firstlight/core";
+import { createReplySchema, createThesisSchema, isValidAddress, listThesesSchema, reportSchema, type ThesisProof, type ChainKey } from "@dawn/core";
 import {
   AppError,
   createReply,
@@ -16,7 +16,7 @@ import {
   report,
   schema,
   unlikeThesis,
-} from "@firstlight/server";
+} from "@dawn/server";
 import { eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";

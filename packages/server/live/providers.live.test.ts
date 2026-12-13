@@ -4,11 +4,11 @@
  *   pnpm test:live
  * Flash checks need FLASH_API_KEY in the environment and are skipped without it.
  */
-import { CHAIN_KEYS, D, HOME_USDC, KAMINO, LENDING_MARKETS, PACIFICA, STOCK_TOKENS, SOLANA_PROGRAMS } from "@firstlight/core";
+import { CHAIN_KEYS, D, HOME_USDC, KAMINO, LENDING_MARKETS, PACIFICA, STOCK_TOKENS, SOLANA_PROGRAMS } from "@dawn/core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.hoisted(() => {
-  process.env.DATABASE_URL ??= "postgres://localhost:5433/firstlight_dev";
+  process.env.DATABASE_URL ??= "postgres://dawn:dawn@localhost:5433/dawn_dev";
   process.env.REDIS_URL ??= "redis://localhost:6380/14";
 });
 

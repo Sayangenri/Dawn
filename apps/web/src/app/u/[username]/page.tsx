@@ -1,6 +1,6 @@
 "use client";
 
-import { AGENT_ACTIVITY_LABELS, D, formatPct, formatPrice, formatQty, formatUsd, timeAgo, type AgentDecisionView, type PositionView } from "@firstlight/core";
+import { AGENT_ACTIVITY_LABELS, D, formatPct, formatPrice, formatQty, formatUsd, timeAgo, type AgentDecisionView, type PositionView } from "@dawn/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useParams } from "next/navigation";

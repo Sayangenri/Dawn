@@ -1,6 +1,6 @@
 "use client";
 
-import { formatPrice, type Candle, type ChainKey, type ThesisView, type Timeframe } from "@firstlight/core";
+import { formatPrice, type Candle, type ChainKey, type ThesisView, type Timeframe } from "@dawn/core";
 import { useQuery } from "@tanstack/react-query";
 import {
   CandlestickSeries,

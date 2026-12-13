@@ -2,8 +2,8 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "Firstlight",
-    short_name: "Firstlight",
+    name: "Dawn Markets",
+    short_name: "Dawn",
     description: "Trade anything from one USDC balance that settles on Solana, with thesis posts from people who actually hold.",
     start_url: "/discovery",
     display: "standalone",

@@ -1,4 +1,4 @@
-import { CHAINS, SOLANA_PROGRAMS, WSOL_MINT, effectiveMultiplier } from "@firstlight/core";
+import { CHAINS, SOLANA_PROGRAMS, WSOL_MINT, effectiveMultiplier } from "@dawn/core";
 import {
   AccountRole,
   address,
@@ -642,7 +642,7 @@ export async function writeMemo(secret: string, memo: string): Promise<string> {
 /** Recent memos written by an address, newest first, as `{ signature, memo }`. */
 export async function recentMemos(author: string, limit = 100, before?: string): Promise<Array<{ signature: string; memo: string; blockTime: number | null }>> {
   const rows = await solanaRpc<Array<{ signature: string; memo: string | null; err: unknown; blockTime: number | null }>>("getSignaturesForAddress", [author, { limit, commitment: "confirmed", ...(before ? { before } : {}) }]);
-  // The RPC prefixes each memo with its byte length in brackets, e.g. "[71] firstlight:thesis:...".
+  // The RPC prefixes each memo with its byte length in brackets, e.g. "[79] dawn:thesis:...".
   return rows.filter((r) => !r.err && r.memo).map((r) => ({ signature: r.signature, memo: r.memo!.replace(/^\[\d+\]\s*/, ""), blockTime: r.blockTime }));
 }
 

@@ -1,4 +1,4 @@
-import { D, SOL_DECIMALS, WSOL_MINT, fromBaseUnits } from "@firstlight/core";
+import { D, SOL_DECIMALS, WSOL_MINT, fromBaseUnits } from "@dawn/core";
 import { and, eq, gt } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { env } from "../env";

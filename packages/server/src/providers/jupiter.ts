@@ -1,4 +1,4 @@
-import { D, SOLANA_PROGRAMS, SOLANA_USDC, USDC_DECIMALS, WSOL_MINT, fromBaseUnits, toBaseUnits } from "@firstlight/core";
+import { D, SOLANA_PROGRAMS, SOLANA_USDC, USDC_DECIMALS, WSOL_MINT, fromBaseUnits, toBaseUnits } from "@dawn/core";
 import { createHash } from "node:crypto";
 import { env } from "../env";
 import { AppError } from "../errors";

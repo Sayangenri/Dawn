@@ -1,6 +1,6 @@
 "use client";
 
-import { D, formatPrice, formatQty, formatUsd, portfolioTotals, timeAgo, type PositionView } from "@firstlight/core";
+import { D, formatPrice, formatQty, formatUsd, portfolioTotals, timeAgo, type PositionView } from "@dawn/core";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";

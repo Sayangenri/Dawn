@@ -6,7 +6,7 @@ export default defineConfig({
   format: ["esm"],
   target: "node22",
   platform: "node",
-  noExternal: [/^@firstlight\//],
+  noExternal: [/^@dawn\//],
   clean: true,
   sourcemap: true,
   // CommonJS dependencies inside an ESM bundle still call require() for Node builtins.

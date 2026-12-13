@@ -1,6 +1,6 @@
 "use client";
 
-import { ELIGIBILITY_CONFIRMATIONS, TERMS_VERSION } from "@firstlight/core";
+import { ELIGIBILITY_CONFIRMATIONS, TERMS_VERSION } from "@dawn/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
@@ -23,7 +23,7 @@ export function TermsGate() {
 
   return (
     <Sheet open={open} onClose={() => {}} title="Before you trade">
-      <p className="text-sm text-muted">Firstlight is for people outside the United States. Please confirm each of these:</p>
+      <p className="text-sm text-muted">Dawn Markets is for people outside the United States. Please confirm each of these:</p>
       <ul className="mt-3 space-y-2 text-sm">
         {ELIGIBILITY_CONFIRMATIONS.map((line) => (
           <li key={line} className="flex gap-2">

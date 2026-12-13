@@ -1,4 +1,4 @@
-import { CHAINS, SOLANA_PROGRAMS, WSOL_MINT, fromBaseUnits, type ChainKey, HOME_USDC } from "@firstlight/core";
+import { CHAINS, SOLANA_PROGRAMS, WSOL_MINT, fromBaseUnits, type ChainKey, HOME_USDC } from "@dawn/core";
 import { createPublicClient, encodeFunctionData, erc20Abi, http, type Chain, type Hex, type PublicClient } from "viem";
 import { arbitrum, arc, base, bsc, hyperEvm, mainnet, robinhood } from "viem/chains";
 import { env } from "./env";

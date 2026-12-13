@@ -1,4 +1,4 @@
-import { ApiClient } from "@firstlight/core";
+import { ApiClient } from "@dawn/core";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4100";
 export const APP_URL = process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3100";

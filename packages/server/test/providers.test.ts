@@ -1,4 +1,4 @@
-import { CHAINS, FLASH_ALLOWANCE, HOME_USDC, TWO_STEP_CONNECTORS, type BasketToken } from "@firstlight/core";
+import { CHAINS, FLASH_ALLOWANCE, HOME_USDC, TWO_STEP_CONNECTORS, type BasketToken } from "@dawn/core";
 import { mixBasket } from "../src/market/basket";
 import { encodeFunctionData, erc20Abi } from "viem";
 import { describe, expect, it, vi } from "vitest";
@@ -374,7 +374,7 @@ describe("thesis anchoring", () => {
   it("writes a short, prefixed memo that names only the hash", () => {
     const hash = thesisHash(canonicalThesis(input));
     expect(hash).toMatch(/^[0-9a-f]{64}$/);
-    expect(thesisMemo(hash)).toBe(`firstlight:thesis:v1:${hash}`);
+    expect(thesisMemo(hash)).toBe(`dawn:thesis:v1:${hash}`);
     expect(Buffer.byteLength(thesisMemo(hash))).toBeLessThan(566);
   });
 });
@@ -689,7 +689,7 @@ describe("market data key", () => {
 
 describe("Flash's Solana transactions", async () => {
   const kit = await import("@solana/kit");
-  const { SOLANA_PROGRAMS: P, SOLANA_USDC: USDC } = await import("@firstlight/core");
+  const { SOLANA_PROGRAMS: P, SOLANA_USDC: USDC } = await import("@dawn/core");
   const { assertFlashSolanaTx } = await import("../src/providers/flash");
   const { associatedTokenAddress, computeBudgetInstructions, createAtaIdempotentInstruction, transferCheckedInstruction } = await import("../src/solana");
 

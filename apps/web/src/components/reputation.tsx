@@ -2,7 +2,7 @@
 
 import { API_URL } from "@/lib/api";
 import { useToast } from "@/lib/toast";
-import { CHAINS, REPUTATION_WEIGHTS, explorerTxUrl, formatPct, shortAddress, timeAgo, type ReputationComponents, type ReputationView } from "@firstlight/core";
+import { CHAINS, REPUTATION_WEIGHTS, explorerTxUrl, formatPct, shortAddress, timeAgo, type ReputationComponents, type ReputationView } from "@dawn/core";
 import { useQuery } from "@tanstack/react-query";
 
 const PARTS: Array<{ key: keyof ReputationComponents; label: string; detail: (r: ReputationView) => string }> = [
@@ -38,7 +38,7 @@ const SOLANA_RPC = process.env.NEXT_PUBLIC_SOLANA_RPC_URL || CHAINS.solana.defau
 
 /**
  * Reads the score's memo straight from Solana in this browser, so it isn't our word for it. A score is an SPL Memo,
- * "firstlight:reputation:v1:<wallet>:<score>:…", written by the app's relayer key; this checks both the wallet in
+ * "dawn:reputation:v1:<wallet>:<score>:…", written by the app's relayer key; this checks both the wallet in
  * the memo and who signed it.
  */
 async function readScoreOnChain(signature: string, wallet: string, relayer: string): Promise<{ score: number; blockTime: number | null }> {
@@ -57,7 +57,7 @@ async function readScoreOnChain(signature: string, wallet: string, relayer: stri
   if (relayer && !signers.includes(relayer)) throw new Error("Not signed by the app's relayer");
   const memo = result.transaction.message.instructions.find((i) => i.program === "spl-memo" && typeof i.parsed === "string")?.parsed as string | undefined;
   const parts = memo?.split(":") ?? [];
-  if (parts[0] !== "firstlight" || parts[1] !== "reputation" || parts[3] !== wallet) throw new Error("No score for this wallet in that transaction");
+  if (parts[0] !== "dawn" || parts[1] !== "reputation" || parts[3] !== wallet) throw new Error("No score for this wallet in that transaction");
   const score = Number(parts[4]);
   if (!Number.isInteger(score)) throw new Error("Unreadable score");
   return { score, blockTime: result.blockTime };
@@ -155,7 +155,7 @@ export function ReputationCard({ reputation: r }: { reputation: ReputationView }
               )}
             </p>
             <p className="text-xs text-muted">
-              Each score is a memo on Solana, <span className="num">firstlight:reputation:v1:wallet:score:…</span>, signed by the app&apos;s relayer
+              Each score is a memo on Solana, <span className="num">dawn:reputation:v1:wallet:score:…</span>, signed by the app&apos;s relayer
               {r.registry ? <> <span className="num">{shortAddress(r.registry)}</span></> : null}. Every score it has ever written is in that key&apos;s history.
             </p>
             {cli && <Copyable label="From a terminal" text={cli} />}

@@ -1,4 +1,4 @@
-import { agentMessageSchema, agentMoneySchema, createAgentSchema, updateAgentSchema } from "@firstlight/core";
+import { agentMessageSchema, agentMoneySchema, createAgentSchema, updateAgentSchema } from "@dawn/core";
 import {
   agentDetail,
   agentModels,
@@ -14,7 +14,7 @@ import {
   sendAgentMessage,
   updateAgent,
   withdrawFromAgent,
-} from "@firstlight/server";
+} from "@dawn/server";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { requireTrader, requireUser } from "../auth";

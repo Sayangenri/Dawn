@@ -1,4 +1,4 @@
-import { D, type BasketToken, type ChainKey } from "@firstlight/core";
+import { D, type BasketToken, type ChainKey } from "@dawn/core";
 import { cachedJson } from "../redis";
 import { getTokenDetail, marketList } from "./service";
 
