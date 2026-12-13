@@ -1,4 +1,4 @@
-# The whole app on Render, in Singapore next to the Neon database.
+# The API, workers and Redis on Render, in Singapore. The website is on Netlify (apps/web/netlify.toml).
 # Every name here is prefixed dawn-markets-* so this Solana build never collides with the Base build's services.
 # Secrets aren't listed here: they go straight into the dawn-markets-server group on Render.
 envVarGroups:
@@ -14,24 +14,9 @@ envVarGroups:
         value: live
       # Every browser origin allowed to call the API (CORS and the websocket), comma-separated.
       - key: APP_ORIGIN
-        value: https://dawn-markets.onrender.com
+        value: https://dawn-markets.netlify.app
 
 services:
-  - type: web
-    name: dawn-markets
-    runtime: node
-    region: singapore
-    buildCommand: corepack pnpm install --frozen-lockfile --prod=false --filter "@dawn/web..." && corepack pnpm --filter @dawn/web build
-    startCommand: cd apps/web && node_modules/.bin/next start --port $PORT
-    envVars:
-      - key: NODE_VERSION
-        value: 24.2.0
-      # Next.js fixes these into the site when it builds.
-      - key: NEXT_PUBLIC_API_URL
-        value: https://dawn-markets-api.onrender.com
-      - key: NEXT_PUBLIC_APP_URL
-        value: https://dawn-markets.onrender.com
-
   - type: web
     name: dawn-markets-api
     runtime: node
@@ -64,6 +49,6 @@ services:
   - type: keyvalue
     name: dawn-markets-redis
     region: singapore
-    plan: free
+    plan: starter
     maxmemoryPolicy: noeviction
     ipAllowList: []

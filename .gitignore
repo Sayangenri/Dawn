@@ -15,3 +15,6 @@ apps/web/next-env.d.ts
 
 # Local Claude Code tooling (not part of the project)
 .claude/
+
+# Netlify CLI state and local build output
+.netlify

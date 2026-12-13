@@ -19,7 +19,7 @@ const csp = [
   "manifest-src 'self'",
   "base-uri 'self'",
   "form-action 'self'",
-  `frame-ancestors 'self' http://localhost:3100 ${process.env.NEXT_PUBLIC_APP_URL ?? "https://dawn-markets.onrender.com"} https://auth.privy.io`,
+  `frame-ancestors 'self' http://localhost:3100 ${process.env.NEXT_PUBLIC_APP_URL ?? "https://dawn-markets.netlify.app"} https://auth.privy.io`,
 ].join("; ");
 
 const config: NextConfig = {

@@ -134,20 +134,27 @@ Nothing below has run with real funds. Signing, policies and transaction inspect
 
 ## 8. Hosting
 
-Everything runs on Render, as set out in `render.yaml`. Every name there is `dawn-markets-*`, so this build never touches the Base build's services.
+The website is on Netlify; everything else is on Render, in Singapore. Every name is `dawn-markets-*`, so this build never touches the Base build's services.
 
-| Piece | Render service | Notes |
+| Piece | Where | Notes |
 |---|---|---|
-| `apps/web` | `dawn-markets` | `NEXT_PUBLIC_*` values are fixed at build time, so changing one needs a rebuild. |
-| `apps/api` | `dawn-markets-api` | Serves websockets, so it stays always on. |
-| `apps/workers` | `dawn-markets-workers` | Jobs take a Redis lease, so copies sharing one Redis don't double up. |
-| Redis | `dawn-markets-redis` | Every key starts with `dawn:`. |
-| Postgres | Any hosted Postgres, its direct connection | The API and workers migrate on boot. |
+| `apps/web` | Netlify site `dawn-markets` (https://dawn-markets.netlify.app) | Config in `apps/web/netlify.toml`. `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_APP_URL` are set on the site and fixed at build time, so changing one needs a rebuild. |
+| `apps/api` | Render `dawn-markets-api` (https://dawn-markets-api.onrender.com) | Serves websockets, so it stays always on. |
+| `apps/workers` | Render `dawn-markets-workers` | Jobs take a Redis lease, so copies sharing one Redis don't double up. |
+| Redis | Render `dawn-markets-redis` (starter) | Every key starts with `dawn:`. Render allows one free Redis per account, and the Base build uses it. |
+| Postgres | Render `dawn-markets-db` | Free plan: it expires 30 days after creation unless upgraded. The API and workers migrate on boot. |
 
-To set it up:
+The API and workers both read the `dawn-markets-server` env group on Render. It holds the server's keys, plus `DATABASE_URL`, `REDIS_URL` and `APP_ORIGIN=https://dawn-markets.netlify.app`. Leave `DEV_JWT_SECRET`, `API_PORT` and `NEXT_PUBLIC_*` out of it.
 
-1. On Render, choose New > Blueprint and pick this repository.
-2. Add the server's keys to the `dawn-markets-server` group. Leave out `NODE_ENV`, `APP_ORIGIN`, `API_PORT`, `REDIS_URL`, `DEV_JWT_SECRET`, `AUTH_MODE`, `TRADING_MODE` and `NEXT_PUBLIC_*`.
-3. Add the site's address to the allowed domains in the Privy dashboard.
+Staging runs with real Privy login and simulated fills: `NODE_ENV=development`, `AUTH_MODE=privy`, `TRADING_MODE=paper` and the `dawn_paper` database. Going live is section 4: `NODE_ENV=production`, `TRADING_MODE=live` and a fresh `dawn_live` database.
+
+To deploy the website after a change, from a clean checkout (no `.env` in it):
+
+```
+netlify link --id <site id> --filter @dawn/web
+netlify deploy --build --prod --filter @dawn/web
+```
+
+Render redeploys the API and workers on each push to `main`. Add the site's address to the allowed domains in the Privy dashboard.
 
 Run only one set of workers per database.
