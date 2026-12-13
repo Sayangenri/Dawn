@@ -1,6 +1,6 @@
 "use client";
 
-import { CHAINS, HOME_CHAIN, HOME_USDC, HOME_USDC_DECIMALS, builderCodeSuffix, toBaseUnits, type ExecStep, type StepResult } from "@frontrun/core";
+import { CHAINS, type ExecStep, type StepResult } from "@firstlight/core";
 import {
   PrivyProvider,
   useExportWallet,
@@ -10,7 +10,6 @@ import {
   useSigners,
   useSignTypedData,
   useWallets,
-  dataSuffix,
 } from "@privy-io/react-auth";
 import {
   toSolanaWalletConnectors,
@@ -22,9 +21,8 @@ import {
 } from "@privy-io/react-auth/solana";
 import { createSolanaRpc, createSolanaRpcSubscriptions, getBase58Decoder } from "@solana/kit";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { encodeFunctionData, erc20Abi } from "viem";
 import { arbitrum, arc, base, bsc, hyperEvm, mainnet, robinhood } from "viem/chains";
-import { setTokenGetter } from "./api";
+import { api, setTokenGetter } from "./api";
 import { AuthContextProvider, type AuthValue, type WalletActions } from "./auth";
 
 // This runs in the browser, so it can't be the server's SOLANA_RPC_URL, which may carry a private key.
@@ -76,23 +74,23 @@ function Bridge({ signerId, policyIds, solanaPolicyIds, children }: { signerId: 
   const wallet = useMemo<WalletActions>(
     () => ({
       async addSigner() {
-        if (!evmAddress) throw new Error("Your wallet isn't ready yet.");
+        if (!embeddedSolana?.address) throw new Error("Your wallet isn't ready yet.");
         if (!signerId) throw new Error("One-tap trading isn't available on this server.");
-        // A signer without a policy could do anything, so one-tap refuses to go on without them.
-        if (!policyIds.length) throw new Error("One-tap trading isn't fully set up on this server.");
+        // A signer without a policy could do anything, so one-tap refuses to go on without one. Every trade, perp
+        // and loan settles from the Solana wallet, so that's the one that has to have it.
+        if (!solanaPolicyIds.length) throw new Error("One-tap trading isn't fully set up on this server.");
         // Renewing, or retrying a half-finished setup, finds the signer already on the wallet.
         const hasSigner = (address: string) =>
           !!linkedAccounts?.some((a) => a.type === "wallet" && a.address.toLowerCase() === address.toLowerCase() && "delegated" in a && a.delegated);
-        if (!hasSigner(evmAddress)) await addSigners({ address: evmAddress, signers: [{ signerId, policyIds }] });
-        // The Solana wallet signs Solana-origin sells. Same rule: no policy, no signer there.
-        if (embeddedSolana?.address && solanaPolicyIds.length && !hasSigner(embeddedSolana.address)) {
-          await addSigners({ address: embeddedSolana.address, signers: [{ signerId, policyIds: solanaPolicyIds }] });
+        if (!hasSigner(embeddedSolana.address)) await addSigners({ address: embeddedSolana.address, signers: [{ signerId, policyIds: solanaPolicyIds }] });
+        // The EVM wallet only holds tokens bought on other chains, and signs their sells. Same rule: no policy, no signer.
+        if (evmAddress && policyIds.length && !hasSigner(evmAddress)) {
+          await addSigners({ address: evmAddress, signers: [{ signerId, policyIds }] });
         }
       },
       async removeSigner() {
-        if (!evmAddress) return;
-        await removeSigners({ address: evmAddress });
-        if (embeddedSolana?.address) await removeSigners({ address: embeddedSolana.address }).catch(() => {});
+        if (embeddedSolana?.address) await removeSigners({ address: embeddedSolana.address });
+        if (evmAddress) await removeSigners({ address: evmAddress }).catch(() => {});
       },
       async exportWallet(chainType) {
         const address = chainType === "evm" ? evmAddress : embeddedSolana?.address;
@@ -137,17 +135,13 @@ function Bridge({ signerId, policyIds, solanaPolicyIds, children }: { signerId: 
         }
       },
       async sendUsdc(to, amountUsd) {
-        // USDC on the home chain, as a plain token transfer.
-        const data = encodeFunctionData({
-          abi: erc20Abi,
-          functionName: "transfer",
-          args: [to as `0x${string}`, toBaseUnits(amountUsd, HOME_USDC_DECIMALS)],
-        });
-        const { hash } = await sendTransaction(
-          { to: HOME_USDC, data, chainId: CHAINS[HOME_CHAIN].chainId! },
-          { address: evmAddress, uiOptions: { showWalletUIs: true } },
-        );
-        return hash;
+        // USDC lives in the Solana wallet. The app builds the transfer (and pays the fee when it can), this
+        // wallet signs it here, since the app's signer can never move tokens, and the app sends it.
+        if (!embeddedSolana) throw new Error("Your Solana wallet isn't ready yet.");
+        const prepared = await api.prepareWithdrawal({ to, amountUsd });
+        const { signedTransaction } = await signSolanaTransaction({ transaction: fromBase64(prepared.transactionBase64), wallet: embeddedSolana });
+        const { signature } = await api.submitSolanaTx(toBase64(signedTransaction));
+        return signature;
       },
     }),
     [
@@ -201,16 +195,15 @@ export function PrivyAuth({
       appId={appId}
       config={{
         loginMethods: ["google", "email", "wallet"],
-        appearance: { theme: "dark", accentColor: "#6deab2", walletChainType: "ethereum-and-solana" },
+        appearance: { theme: "dark", accentColor: "#b8a2ff", walletChainType: "ethereum-and-solana" },
+        // EVM chains only matter for tokens bought there; balances and settlement are on Solana.
         defaultChain: base,
         supportedChains: [base, arc, robinhood, arbitrum, mainnet, bsc, hyperEvm],
         solana: { rpcs: solanaRpcs },
         externalWallets: { solana: { connectors: solanaConnectors } },
-        // Base Builder Code on everything the wallet sends from the browser, so Base credits it to Front Run.
-        plugins: [dataSuffix(builderCodeSuffix())],
         embeddedWallets: {
-          // Everyone gets both wallets, including people who sign in with an external wallet,
-          // since one-tap trading and Solana sells both run on the embedded ones.
+          // Everyone gets both wallets, including people who sign in with an external wallet: the Solana one
+          // holds their USDC and settles every trade, and the EVM one holds what they buy on other chains.
           ethereum: { createOnLogin: "all-users" },
           solana: { createOnLogin: "all-users" },
           showWalletUIs: false,

@@ -1,6 +1,6 @@
 "use client";
 
-import { D, formatUsd, isPositiveDecimal, shortAddress, type ExecStep } from "@frontrun/core";
+import { D, formatUsd, isPositiveDecimal, isSolanaAddress, shortAddress, type ExecStep } from "@firstlight/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -21,12 +21,13 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function Row({ label, value, action }: { label: string; value?: ReactNode; action?: ReactNode }) {
+function Row({ label, value, sub, action }: { label: string; value?: ReactNode; sub?: string; action?: ReactNode }) {
   return (
     <div className="flex items-center justify-between gap-3 p-3">
       <div className="min-w-0">
         <p className="text-sm font-medium">{label}</p>
         {value && <div className="truncate text-xs text-muted">{value}</div>}
+        {sub && <p className="text-xs text-faint">{sub}</p>}
       </div>
       {action}
     </div>
@@ -81,8 +82,12 @@ function OneTapSection() {
   const revoke = useMutation({
     mutationFn: async () => {
       const result = await api.revokeApprovals();
-      // With no live signer the backend hands the reset to the wallet, so it still works after removal.
-      for (const step of result.steps as ExecStep[]) await wallet.runStep(step);
+      // With no live signer the backend hands the reset to the wallet, so it still works after removal. The wallet
+      // signs the app-built transaction, and the app checks it's the one it issued before sending it.
+      for (const step of result.steps as ExecStep[]) {
+        const signed = await wallet.runStep(step);
+        if (signed.signedTransaction) await api.submitSolanaTx(signed.signedTransaction);
+      }
     },
     onSuccess: () => {
       void refresh();
@@ -191,17 +196,14 @@ function WithdrawSheet({ open, onClose }: { open: boolean; onClose(): void }) {
   const [to, setTo] = useState("");
   const [amount, setAmount] = useState("");
 
-  const validTo = /^0x[0-9a-fA-F]{40}$/.test(to);
+  const validTo = isSolanaAddress(to);
   const validAmount = isPositiveDecimal(amount) && (!balance.data || D(amount).lte(balance.data.withdrawable));
 
   const send = useMutation({
     mutationFn: async () => {
       if (config.tradingMode === "paper") await api.paperWithdraw({ to, amountUsd: amount });
-      else {
-        // The wallet sends this itself, so it needs a few cents of ETH on Base, which the app covers.
-        await api.prepareWithdrawal();
-        await wallet.sendUsdc(to, amount);
-      }
+      // The app builds the transfer and covers its fee when it can; the wallet signs it here.
+      else await wallet.sendUsdc(to, amount);
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["balance"] });
@@ -217,8 +219,8 @@ function WithdrawSheet({ open, onClose }: { open: boolean; onClose(): void }) {
   return (
     <Sheet open={open} onClose={onClose} title="Withdraw USDC">
       <label className="block text-sm text-muted">
-        To address on Base
-        <input value={to} onChange={(e) => setTo(e.target.value.trim())} placeholder="0x…" autoCapitalize="none" autoCorrect="off" className="num mt-1 w-full rounded-xl border border-line bg-bg px-3 py-2.5 text-ink outline-none focus:border-signal" />
+        To a Solana address
+        <input value={to} onChange={(e) => setTo(e.target.value.trim())} placeholder="Solana wallet address" autoCapitalize="none" autoCorrect="off" className="num mt-1 w-full rounded-xl border border-line bg-bg px-3 py-2.5 text-ink outline-none focus:border-signal" />
       </label>
       <label className="mt-3 block text-sm text-muted">
         <span className="flex justify-between">
@@ -229,9 +231,9 @@ function WithdrawSheet({ open, onClose }: { open: boolean; onClose(): void }) {
         </span>
         <input value={amount} inputMode="decimal" onChange={(e) => setAmount(e.target.value)} placeholder="0.00" className="num mt-1 w-full rounded-xl border border-line bg-bg px-3 py-2.5 text-ink outline-none focus:border-signal" />
       </label>
-      {to && !validTo && <p className="mt-2 text-sm text-down">That isn&apos;t a valid Base address.</p>}
-      {amount && !validAmount && <p className="mt-2 text-sm text-down">That&apos;s more than you can withdraw. A few cents stay back to send it.</p>}
-      <p className="mt-2 text-xs text-faint">Only send to an address that accepts USDC on Base. This can&apos;t be undone.</p>
+      {to && !validTo && <p className="mt-2 text-sm text-down">That isn&apos;t a Solana address. Withdrawals go out as USDC on Solana.</p>}
+      {amount && !validAmount && <p className="mt-2 text-sm text-down">That&apos;s more than you can withdraw.</p>}
+      <p className="mt-2 text-xs text-faint">Sent as USDC on Solana. Exchanges list a Solana USDC deposit address separately from others: use that one. This can&apos;t be undone.</p>
       <Button onClick={() => send.mutate()} disabled={!validTo || !validAmount || send.isPending} className="mt-3 w-full">
         {send.isPending ? "Sending…" : "Withdraw"}
       </Button>
@@ -354,7 +356,7 @@ export default function SettingsPage() {
         <Row label="Add USDC" action={<LinkButton href="/deposit" variant="secondary" className="px-3 py-1.5 text-sm">Add</LinkButton>} />
         <Row
           label="Withdraw USDC"
-          value="Send your balance to any address on Base."
+          value="Send your USDC to any Solana address."
           action={
             <Button variant="secondary" className="px-3 py-1.5 text-sm" onClick={() => setWithdraw(true)}>
               Withdraw
@@ -365,8 +367,8 @@ export default function SettingsPage() {
 
       <Section title="Wallets">
         {config.authMode === "dev" && <Row label="Paper wallets" value="Stand-ins for testing. No real key controls them, so never send real funds to them." />}
-        {evm && <Row label="EVM wallet" value={<span className="num">{shortAddress(evm, 6)}</span>} action={config.authMode === "privy" ? <CopyButton text={evm} /> : undefined} />}
-        {sol && <Row label="Solana wallet" value={<span className="num">{shortAddress(sol, 6)}</span>} action={config.authMode === "privy" ? <CopyButton text={sol} /> : undefined} />}
+        {sol && <Row label="Solana wallet" value={<span className="num">{shortAddress(sol, 6)}</span>} sub="Holds your USDC. Every trade settles here." action={config.authMode === "privy" ? <CopyButton text={sol} /> : undefined} />}
+        {evm && <Row label="EVM wallet" value={<span className="num">{shortAddress(evm, 6)}</span>} sub="Holds tokens you buy on other chains." action={config.authMode === "privy" ? <CopyButton text={evm} /> : undefined} />}
         {me.data.wallets
           .filter((w) => !w.isEmbedded)
           .map((w) => (

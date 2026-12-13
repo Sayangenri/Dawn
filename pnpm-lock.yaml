@@ -29,10 +29,10 @@ importers:
       '@fastify/rate-limit':
         specifier: ^10.3.0
         version: 10.3.0
-      '@frontrun/core':
+      '@firstlight/core':
         specifier: workspace:*
         version: link:../../packages/core
-      '@frontrun/server':
+      '@firstlight/server':
         specifier: workspace:*
         version: link:../../packages/server
       drizzle-orm:
@@ -72,7 +72,7 @@ importers:
 
   apps/web:
     dependencies:
-      '@frontrun/core':
+      '@firstlight/core':
         specifier: workspace:*
         version: link:../../packages/core
       '@privy-io/react-auth':
@@ -139,10 +139,10 @@ importers:
 
   apps/workers:
     dependencies:
-      '@frontrun/core':
+      '@firstlight/core':
         specifier: workspace:*
         version: link:../../packages/core
-      '@frontrun/server':
+      '@firstlight/server':
         specifier: workspace:*
         version: link:../../packages/server
       drizzle-orm:
@@ -177,7 +177,7 @@ importers:
 
   packages/server:
     dependencies:
-      '@frontrun/core':
+      '@firstlight/core':
         specifier: workspace:*
         version: link:../core
       '@privy-io/node':

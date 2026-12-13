@@ -144,12 +144,10 @@ export function reputationScore(positions: ClosedPositionStats[]): Reputation | 
 export interface ReputationView extends Reputation {
   wallet: string | null;
   registry: string;
-  /** Where the latest score was written: Base now, Arc before the move. */
+  /** Where the latest score was written. */
   attestChain: ChainKey;
   attestTx: string | null;
   attestedAt: string | null;
   computedAt: string;
 }
 
-/** Selector of ReputationRegistry.scoreOf(address), so a browser can read it with a plain eth_call. */
-export const SCORE_OF_SELECTOR = "0x133af456";

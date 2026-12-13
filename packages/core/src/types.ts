@@ -133,18 +133,15 @@ export interface MeView extends UserSummary {
   termsAccepted: boolean;
 }
 
-/** USDC still on Arc from before Base became home, and any move of it that's under way. */
-export interface ArcMoveView {
-  arcUsdc: string;
-  pending: { amountUsd: string; status: TradeStatus; startedAt: string } | null;
-}
-
+/** The account's Solana USDC: what every trade spends and every sale pays into. */
 export interface BalanceView {
   usdc: string;
   /** What a trade can use. */
   spendable: string;
-  /** What can be sent out, which still pays its own gas. */
+  /** What can be sent out. */
   withdrawable: string;
+  /** Native SOL in the wallet, which pays rent and fees for the transactions the app's fee payer doesn't cover. */
+  sol: string | null;
   mode: "live" | "paper";
 }
 
@@ -164,7 +161,7 @@ export interface ThesisView {
   outcome: ThesisOutcome;
   returnPct: number | null;
   currentPriceUsd: string | null;
-  /** Set once this thesis has been anchored on Arc. */
+  /** Set once this thesis has been anchored on-chain (an SPL Memo on Solana). */
   anchor: { hash: string; txHash: string; anchoredAt: string; chain: ChainKey } | null;
   /** What the author has done with their position since posting. */
   live: ThesisLive;
@@ -172,9 +169,15 @@ export interface ThesisView {
   authorScore: number | null;
 }
 
+/**
+ * How to check a thesis yourself: the payload is the canonical JSON that was hashed, and the hash is written in
+ * an SPL Memo by the relayer, so the transaction shows the hash, the signer and the block time.
+ */
 export interface ThesisProof {
-  registry: string | null;
-  chainId: number;
+  chain: ChainKey;
+  method: "spl_memo";
+  /** The key that writes every anchor. Anyone can list its memos to see all of them. */
+  relayer: string | null;
   payload: string | null;
   hash: string | null;
   txHash: string | null;
@@ -504,14 +507,24 @@ export interface OrderView {
   closedAt: string | null;
 }
 
+/** A Solana transaction the app built for the user's own wallet to sign, then send back to /v1/me/solana/submit. */
+export interface PreparedSolanaTxView {
+  transactionBase64: string;
+  expiresAt: string;
+  /** The app pays the network fee (and any rent), so the wallet needs no SOL. */
+  sponsored: boolean;
+}
+
 export interface PublicConfig {
   appName: string;
   tradingMode: "live" | "paper";
   authMode: "privy" | "dev";
   privyAppId: string | null;
   signerId: string | null;
-  /** Whether trades run with the gas paid for the user. */
+  /** Whether trades run with the network fee paid for the user. */
   gasless: boolean;
+  /** The app's Solana fee payer, which co-signs swaps so users never need SOL for them. */
+  solanaFeePayer: string | null;
   policyIds: string[];
   solanaPolicyIds: string[];
   vapidPublicKey: string | null;

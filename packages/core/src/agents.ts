@@ -101,7 +101,7 @@ export const UNVERIFIED_CLAIM = "unverified_claim";
 /** The tools that change something, which are the ones an owner needs to see the result of. */
 export const AGENT_ACTION_TOOLS: readonly string[] = ["buy", "sell", "place_order", "cancel_order", "post_thesis", "open_perp", "close_perp", "set_perp_tpsl", "lend", "redeem_lending", UNVERIFIED_CLAIM];
 
-/** The most leverage an agent may take, whatever the market allows. Stocks on Veranta stop at 5x anyway. */
+/** The most leverage an agent may take, whatever the market allows. Stocks on Pacifica stop at 10x anyway. */
 export const AGENT_PERP_MAX_LEVERAGE = 10;
 
 /** Starting points for an agent's strategy. The owner can edit any of it. */
@@ -110,19 +110,19 @@ export const AGENT_STRATEGY_PRESETS: ReadonlyArray<{ id: string; label: string; 
     id: "perp_trend",
     label: "Perps: trend and momentum",
     strategy:
-      "Trade perps on Veranta, mostly tokenized-stock markets like NVDA, TSLA, AAPL and COIN, plus BTC and ETH. Use perp_analysis on the 1h chart and follow its default signal: only enter when it says long or short, never when it says none. Use its suggested stop-loss and take-profit. Use 3x leverage on stocks and 5x on crypto, never more. Hold at most two perps at once. Skip a market if X posts about it are clearly against the trade. Close a position early if the 1h signal flips against it. Explain every entry in one or two sentences.",
+      "Trade perps on Pacifica, mostly stock markets like NVDA, TSLA, GOOGL and META, plus BTC and ETH. Use perp_analysis on the 1h chart and follow its default signal: only enter when it says long or short, never when it says none. Use its suggested stop-loss and take-profit. Use 3x leverage on stocks and 5x on crypto, never more. Hold at most two perps at once. Skip a market if X posts about it are clearly against the trade. Close a position early if the 1h signal flips against it. Explain every entry in one or two sentences.",
   },
   {
     id: "perp_mean_reversion",
     label: "Perps: fade the extremes",
     strategy:
-      "Trade perps on Veranta. Look for markets where RSI on the 15m or 1h chart is below 25 or above 75 and price is outside the Bollinger bands, while ADX is under 25, so there's no strong trend. Take the other side with 2x to 3x leverage, a stop-loss 1.5 ATR away and a take-profit at the middle band. Skip it if funding shows the crowd is on your side. One position at a time.",
+      "Trade perps on Pacifica. Look for markets where RSI on the 15m or 1h chart is below 25 or above 75 and price is outside the Bollinger bands, while ADX is under 25, so there's no strong trend. Take the other side with 2x to 3x leverage, a stop-loss 1.5 ATR away and a take-profit at the middle band. Skip it if funding shows the crowd is on your side. One position at a time.",
   },
   {
     id: "spot_momentum",
     label: "Spot: momentum tokens",
     strategy:
-      "Buy tokens on Base with rising volume, at least $250k of liquidity and no risk flags. Take profit around +40% and cut losers at -15%. Most rounds, do nothing.",
+      "Buy tokens on Solana with rising volume, at least $250k of liquidity and no risk flags. Take profit around +40% and cut losers at -15%. Most rounds, do nothing.",
   },
 ];
 

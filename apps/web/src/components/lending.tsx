@@ -2,23 +2,23 @@
 
 import {
   LENDING_MIN_HEALTH,
-  formatPrice,
   formatUsd,
   lendingHealthFactor,
   timeAgo,
+  type CollateralOption,
   type LendingAction,
   type LendingActionView,
   type LendingMarketView,
   type LendingPositionView,
   type LendingSummaryView,
-} from "@frontrun/core";
+} from "@firstlight/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { compactUsd } from "./perps";
-import { AssetIcon, PairIcon } from "./asset-icon";
+import { AssetIcon } from "./asset-icon";
 import { Button, Segmented, Sheet } from "./ui";
 
 export function apy(v: number | null): string {
@@ -55,24 +55,33 @@ export function DesksSwitch({ current }: { current: "stocks" | "perps" | "lend" 
   );
 }
 
+const VENUE_LABEL: Record<LendingMarketView["venue"], string> = {
+  kamino_earn: "Kamino",
+  jupiter_earn: "Jupiter Lend",
+  kamino_borrow: "Kamino xStocks",
+};
+
+const qtyText = (v: string | number) => Number(v).toLocaleString(undefined, { maximumFractionDigits: 6 });
+
 export function MarketRow({ m, side, onOpen }: { m: LendingMarketView; side: "earn" | "borrow"; onOpen(): void }) {
+  const collateral = m.collateral ?? [];
   return (
     <button type="button" onClick={onOpen} className="grid w-full grid-cols-[1fr_auto_auto] items-center gap-3 py-3 text-left hover:bg-surface">
       <div className="flex min-w-0 items-center gap-3">
-      {m.collateral ? <PairIcon base={m.collateral.ticker} size={30} /> : <AssetIcon base="USDC" assetClass="usdc" size={30} />}
-      <div className="min-w-0">
-        <p className="flex items-center gap-2 font-medium">
-          <span className="truncate">{m.name}</span>
-          {m.ours && <span className="shrink-0 rounded-full border border-signal/50 px-1.5 py-px text-[10px] text-signal">Ours</span>}
-        </p>
-        <p className="truncate text-xs text-muted">
-          {m.venue === "aave" ? "Aave" : m.venue === "morpho_vault" ? `Morpho vault by ${m.curator}` : `Morpho${m.collateral?.priceUsd ? ` · ${m.collateral.ticker} ${formatUsd(m.collateral.priceUsd)}` : ""}`}
-          {side === "borrow" && m.lltv !== null ? ` · max LTV ${(m.lltv * 100).toFixed(1)}%` : ""}
-        </p>
-      </div>
+        <AssetIcon base={side === "borrow" && collateral[0] ? collateral[0].ticker : "USDC"} assetClass={side === "borrow" ? "stock" : "usdc"} size={30} />
+        <div className="min-w-0">
+          <p className="truncate font-medium">{m.name}</p>
+          <p className="truncate text-xs text-muted">
+            {side === "borrow"
+              ? `Against ${collateral.length ? collateral.map((c) => c.ticker).join(", ") : "tokenized stocks"}`
+              : m.venue === "kamino_earn"
+                ? `Kamino${m.utilization !== null ? ` · ${Math.round(m.utilization * 100)}% lent out` : ""}`
+                : `Jupiter Lend${m.utilization !== null ? ` · ${Math.round(m.utilization * 100)}% lent out` : ""}`}
+          </p>
+        </div>
       </div>
       <span className={`num w-20 text-right text-sm ${side === "earn" ? "text-up" : ""}`}>{apy(side === "earn" ? m.supplyApy : m.borrowApy)}</span>
-      <span className="num w-20 text-right text-sm text-muted">{m.liquidityUsd !== null && side === "borrow" ? compactUsd(m.liquidityUsd) : m.totalSupplyUsd !== null ? compactUsd(m.totalSupplyUsd) : "-"}</span>
+      <span className="num w-20 text-right text-sm text-muted">{side === "borrow" ? (m.liquidityUsd !== null ? compactUsd(m.liquidityUsd) : "-") : m.totalSupplyUsd !== null ? compactUsd(m.totalSupplyUsd) : "-"}</span>
     </button>
   );
 }
@@ -80,19 +89,30 @@ export function MarketRow({ m, side, onOpen }: { m: LendingMarketView; side: "ea
 const ACTION_LABELS: Record<LendingAction, string> = {
   supply: "Lend",
   withdraw: "Withdraw",
-  supply_collateral: "Post collateral",
+  supply_collateral: "Post stock",
   withdraw_collateral: "Take back",
   borrow: "Borrow",
   repay: "Repay",
 };
 
 export function actionSentence(a: LendingActionView): string {
-  const amount = a.asset === "USDC" ? formatUsd(a.amount) : `${Number(a.amount).toLocaleString(undefined, { maximumFractionDigits: 6 })} ${a.asset}`;
+  const amount = a.asset === "USDC" ? formatUsd(a.amount) : `${qtyText(a.amount)} ${a.asset}`;
   const verb = { supply: "Lent", withdraw: "Withdrew", supply_collateral: "Posted", withdraw_collateral: "Took back", borrow: "Borrowed", repay: "Repaid" }[a.action];
   return `${verb} ${amount} ${a.action === "borrow" || a.action === "withdraw" || a.action === "withdraw_collateral" ? "from" : "in"} ${a.marketName}`;
 }
 
-/** The sheet for every move in one market. Earning markets offer lend and withdraw; stock markets add the borrowing side. */
+/**
+ * Kamino's liquidation limit is each posted stock's value times its liquidation LTV, summed. This rebuilds it from
+ * what's posted, so the health figure moves as you type. The server checks the real numbers before anything goes.
+ */
+function liquidationLimit(position: LendingPositionView | undefined, terms: CollateralOption[], change?: { ticker: string; usd: number }): number {
+  const ltvOf = (ticker: string) => terms.find((t) => t.ticker === ticker)?.liquidationLtv ?? 0;
+  let total = (position?.collateral ?? []).reduce((sum, c) => sum + Number(c.usd ?? 0) * ltvOf(c.ticker), 0);
+  if (change) total += change.usd * ltvOf(change.ticker);
+  return Math.max(0, total);
+}
+
+/** The sheet for every move in one market. Earn markets lend and withdraw USDC; the borrow market posts stocks, borrows and repays. */
 export function LendingSheet({
   market,
   position,
@@ -108,14 +128,21 @@ export function LendingSheet({
 }) {
   const { status, login } = useAuth();
   const queryClient = useQueryClient();
-  const stock = market.venue === "morpho_market";
-  const actions: LendingAction[] = stock ? ["supply_collateral", "borrow", "repay", "withdraw_collateral", "supply", "withdraw"] : ["supply", "withdraw"];
-  const [action, setAction] = useState<LendingAction>(initial);
+  const borrowMarket = market.venue === "kamino_borrow";
+  const terms = market.collateral ?? [];
+  const actions: LendingAction[] = borrowMarket ? ["supply_collateral", "borrow", "repay", "withdraw_collateral"] : ["supply", "withdraw"];
+  const [action, setAction] = useState<LendingAction>(actions.includes(initial) ? initial : actions[0]!);
+  // The stock a collateral move is about: one in the wallet to post, or one posted to take back.
+  const walletStocks = (summary?.stocks ?? []).filter((s) => terms.some((t) => t.ticker === s.ticker));
+  const posted = position?.collateral ?? [];
+  const [ticker, setTicker] = useState<string>(walletStocks[0]?.ticker ?? posted[0]?.ticker ?? terms[0]?.ticker ?? "");
   const [amount, setAmount] = useState("");
   const [max, setMax] = useState(false);
   const [done, setDone] = useState<LendingActionView | null>(null);
+  const isToken = action === "supply_collateral" || action === "withdraw_collateral";
+  const term = terms.find((t) => t.ticker === ticker);
   const run = useMutation({
-    mutationFn: () => api.lend({ marketId: market.id, action, amount: max ? undefined : amount, max: max || undefined }),
+    mutationFn: () => api.lend({ marketId: market.id, action, ...(isToken ? { asset: ticker } : {}), amount: max ? undefined : amount, max: max || undefined }),
     onSuccess: (r) => {
       setDone(r);
       setAmount("");
@@ -127,94 +154,124 @@ export function LendingSheet({
     },
   });
 
-  const token = market.collateral;
-  const price = token?.priceUsd ?? null;
-  const lltv = market.lltv ?? 0;
-  const walletStock = summary?.stocks.find((s) => s.ticker === token?.ticker);
-  const isToken = action === "supply_collateral" || action === "withdraw_collateral";
+  const walletStock = walletStocks.find((s) => s.ticker === ticker);
+  const postedStock = posted.find((c) => c.ticker === ticker);
   const available: { value: string; label: string } | null = (() => {
     switch (action) {
       case "supply":
         return summary ? { value: summary.walletUsdc, label: `${formatUsd(summary.walletUsdc)} USDC in your wallet` } : null;
       case "withdraw":
-        return position ? { value: position.suppliedUsd, label: `${formatUsd(position.suppliedUsd)} supplied` } : { value: "0", label: "Nothing supplied yet" };
+        return position ? { value: position.suppliedUsd, label: `${formatUsd(position.suppliedUsd)} lent, interest included` } : { value: "0", label: "Nothing lent here yet" };
       case "supply_collateral":
-        return { value: walletStock?.qty ?? "0", label: `${walletStock ? Number(walletStock.qty).toLocaleString(undefined, { maximumFractionDigits: 6 }) : "0"} ${token?.symbol} in your wallet` };
+        return { value: walletStock?.qty ?? "0", label: `${qtyText(walletStock?.qty ?? 0)} ${term?.symbol ?? ticker} in your wallet` };
       case "withdraw_collateral":
-        return position?.maxWithdrawCollateral ? { value: position.maxWithdrawCollateral, label: `Up to ${Number(position.maxWithdrawCollateral).toLocaleString(undefined, { maximumFractionDigits: 6 })} ${token?.symbol} can come out safely` } : { value: "0", label: `No ${token?.symbol} posted` };
+        return postedStock ? { value: postedStock.qty, label: `${qtyText(postedStock.qty)} ${postedStock.symbol} posted. Max takes back what keeps the loan safe.` } : { value: "0", label: `No ${term?.symbol ?? ticker} posted` };
       case "borrow":
-        return position?.maxBorrowUsd ? { value: position.maxBorrowUsd, label: `Up to ${formatUsd(position.maxBorrowUsd)} more, keeping health above ${LENDING_MIN_HEALTH}` } : { value: "0", label: `Post ${token?.symbol} first` };
+        return position?.maxBorrowUsd && Number(position.maxBorrowUsd) > 0 ? { value: position.maxBorrowUsd, label: `Up to ${formatUsd(position.maxBorrowUsd)} more, keeping health above ${LENDING_MIN_HEALTH}` } : { value: "0", label: "Post a stock first" };
       case "repay":
-        return position ? { value: position.borrowedUsd, label: `${formatUsd(position.borrowedUsd)} owed` } : { value: "0", label: "No loan" };
+        return position && Number(position.borrowedUsd) > 0 ? { value: position.borrowedUsd, label: `${formatUsd(position.borrowedUsd)} owed. Max repays all of it, interest included.` } : { value: "0", label: "No loan" };
     }
   })();
 
-  // Health after the move, worked out here so the number moves as you type.
-  const n = max ? Number(available?.value ?? 0) : Number(amount) || 0;
-  const collateralQty = Number(position?.collateralQty ?? 0);
+  // Health after the move, an estimate that follows the input. Max on a withdrawal is sized by the server.
+  const n = max && action !== "withdraw_collateral" ? Number(available?.value ?? 0) : Number(amount) || 0;
   const borrowed = Number(position?.borrowedUsd ?? 0);
   let after: number | null = null;
-  if (stock && price) {
-    const qty = collateralQty + (action === "supply_collateral" ? n : action === "withdraw_collateral" ? -n : 0);
+  if (borrowMarket && n > 0) {
+    const price = term?.priceUsd ?? 0;
+    const change = action === "supply_collateral" ? { ticker, usd: n * price } : action === "withdraw_collateral" ? { ticker, usd: -n * price } : undefined;
     const debt = Math.max(0, borrowed + (action === "borrow" ? n : action === "repay" ? -n : 0));
-    after = lendingHealthFactor(qty * price, debt, lltv);
+    after = lendingHealthFactor(liquidationLimit(position, terms, change), debt);
   }
   const tooRisky = (action === "borrow" || action === "withdraw_collateral") && after !== null && after < LENDING_MIN_HEALTH;
+  const tokenChoices = action === "supply_collateral" ? walletStocks.map((s) => ({ ticker: s.ticker, label: s.symbol })) : posted.map((c) => ({ ticker: c.ticker, label: c.symbol }));
 
   return (
     <Sheet open onClose={onClose} title={market.name}>
       <p className="text-sm text-muted">
-        {market.venue === "aave"
-          ? "Supply USDC to Aave and earn what borrowers pay. Withdraw any time there's free liquidity."
-          : market.venue === "morpho_vault"
-            ? `A Morpho vault: ${market.curator} spreads its USDC across vetted Morpho markets. Withdraw any time.`
-            : `Borrow USDC against ${token?.symbol}, Coinbase's tokenized ${token?.name} stock, or lend USDC to people who do. Prices come from Chainlink's Coinbase ${token?.ticker} feed.${market.ours ? " Front Run created this market on Morpho." : ""}`}
+        {market.venue === "kamino_earn"
+          ? `Lend USDC on Kamino and earn what its borrowers pay. ${market.id.includes("xstocks") ? "This market lends to people borrowing against tokenized stocks. " : ""}Withdraw any time there's free liquidity.`
+          : market.venue === "jupiter_earn"
+            ? "Lend USDC through Jupiter Lend, which earns from Jupiter's borrowers. Withdraw any time there's free liquidity."
+            : "Borrow USDC against xStocks, tokenized shares, without selling them. Post one or several: they count together, each at its own limit."}
       </p>
       <dl className="mt-3 grid grid-cols-3 gap-2 text-xs">
         <div>
-          <dt className="text-muted">Lend APY</dt>
-          <dd className="num text-up">{apy(market.supplyApy)}</dd>
+          <dt className="text-muted">{borrowMarket ? "Borrow APY" : "Lend APY"}</dt>
+          <dd className={`num ${borrowMarket ? "" : "text-up"}`}>{apy(borrowMarket ? market.borrowApy : market.supplyApy)}</dd>
         </div>
-        {stock && (
-          <div>
-            <dt className="text-muted">Borrow APY</dt>
-            <dd className="num">{apy(market.borrowApy)}</dd>
-          </div>
-        )}
         <div>
-          <dt className="text-muted">{stock ? "Free to borrow" : "Deposits"}</dt>
-          <dd className="num">{stock ? compactUsd(market.liquidityUsd ?? 0) : market.totalSupplyUsd !== null ? compactUsd(market.totalSupplyUsd) : "-"}</dd>
+          <dt className="text-muted">{borrowMarket ? "Free to borrow" : "Deposits"}</dt>
+          <dd className="num">{borrowMarket ? compactUsd(market.liquidityUsd ?? 0) : market.totalSupplyUsd !== null ? compactUsd(market.totalSupplyUsd) : "-"}</dd>
+        </div>
+        <div>
+          <dt className="text-muted">{borrowMarket ? "Max LTV" : "Lent out"}</dt>
+          <dd className="num">{borrowMarket ? (term ? `${(term.maxLtv * 100).toFixed(0)}% ${term.ticker}` : "-") : market.utilization !== null ? `${Math.round(market.utilization * 100)}%` : "-"}</dd>
         </div>
       </dl>
       {position && (
         <div className="mt-3 rounded-xl bg-bg p-3 text-xs">
           <div className="flex flex-wrap gap-x-4 gap-y-1">
             {Number(position.suppliedUsd) > 0 && <span>Lent {formatUsd(position.suppliedUsd)}</span>}
-            {Number(position.collateralQty) > 0 && (
-              <span>
-                Collateral {Number(position.collateralQty).toLocaleString(undefined, { maximumFractionDigits: 6 })} {token?.symbol}
-                {position.collateralUsd ? ` (${formatUsd(position.collateralUsd)})` : ""}
+            {posted.map((c) => (
+              <span key={c.ticker}>
+                {qtyText(c.qty)} {c.symbol}
+                {c.usd ? ` (${formatUsd(c.usd)})` : ""}
               </span>
-            )}
+            ))}
             {Number(position.borrowedUsd) > 0 && <span>Owed {formatUsd(position.borrowedUsd)}</span>}
             <HealthBadge value={position.healthFactor} />
           </div>
-          {position.liquidationPrice && <p className="mt-1 text-muted">Liquidated if {token?.ticker} falls to {formatPrice(position.liquidationPrice)}</p>}
         </div>
       )}
       <Segmented
         className="mt-4"
-        options={actions.map((a) => ({ value: a, label: stock && a === "supply" ? "Lend USDC" : ACTION_LABELS[a] }))}
+        options={actions.map((a) => ({ value: a, label: ACTION_LABELS[a] }))}
         value={action}
         onChange={(a) => {
           setAction(a);
           setAmount("");
           setMax(false);
           setDone(null);
+          const list = a === "supply_collateral" ? walletStocks.map((s) => s.ticker) : a === "withdraw_collateral" ? posted.map((c) => c.ticker) : [];
+          if (list.length && !list.includes(ticker)) setTicker(list[0]!);
         }}
       />
+      {isToken && (
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {tokenChoices.length ? (
+            tokenChoices.map((c) => (
+              <button
+                key={c.ticker}
+                type="button"
+                onClick={() => {
+                  setTicker(c.ticker);
+                  setAmount("");
+                  setMax(false);
+                }}
+                className={`rounded-full px-3 py-1 text-xs font-medium ${ticker === c.ticker ? "bg-ink text-bg" : "bg-raised text-muted"}`}
+              >
+                {c.label}
+              </button>
+            ))
+          ) : (
+            <p className="text-xs text-muted">
+              {action === "supply_collateral" ? (
+                <>
+                  No xStocks in your wallet that Kamino takes.{" "}
+                  <Link href="/stocks" className="text-signal">
+                    Buy some
+                  </Link>
+                </>
+              ) : (
+                "Nothing posted."
+              )}
+            </p>
+          )}
+        </div>
+      )}
       <label className="mt-4 block text-xs text-muted" htmlFor="lend-amount">
-        Amount ({isToken ? token?.symbol : "USDC"})
+        Amount ({isToken ? (term?.symbol ?? ticker) : "USDC"})
       </label>
       <div className="mt-1 flex gap-2">
         <input
@@ -232,25 +289,28 @@ export function LendingSheet({
         </Button>
       </div>
       {available && <p className="mt-1 text-xs text-muted">{available.label}</p>}
-      {after !== null && (action === "borrow" || action === "withdraw_collateral" || action === "repay" || action === "supply_collateral") && n > 0 && (
+      {after !== null && (action === "borrow" || action === "withdraw_collateral" || action === "repay" || action === "supply_collateral") && (
         <p className="mt-2 text-xs">
-          Health after: <HealthBadge value={after} />
+          Health after, about: <HealthBadge value={after} />
         </p>
       )}
       {status !== "in" ? (
         <Button className="mt-4 w-full" onClick={login}>
-          Sign in to lend
+          Sign in to {borrowMarket ? "borrow" : "lend"}
         </Button>
       ) : (
-        <Button className="mt-4 w-full" disabled={run.isPending || tooRisky || (!max && !(Number(amount) > 0))} onClick={() => run.mutate()}>
+        <Button className="mt-4 w-full" disabled={run.isPending || tooRisky || (isToken && !ticker) || (!max && !(Number(amount) > 0))} onClick={() => run.mutate()}>
           {run.isPending ? "Sending…" : `${ACTION_LABELS[action]}${max ? " max" : ""}`}
         </Button>
       )}
-      {tooRisky && <p className="mt-2 text-xs text-down">That would take health below {LENDING_MIN_HEALTH}. Borrow less or post more collateral.</p>}
+      {tooRisky && <p className="mt-2 text-xs text-down">That would take health below {LENDING_MIN_HEALTH}. Borrow less or post more.</p>}
       {run.isError && <p className="mt-2 text-sm text-down">{errorMessage(run.error)}</p>}
       {done && <p className={`mt-2 text-sm ${done.status === "failed" ? "text-down" : "text-up"}`}>{done.status === "failed" ? done.error : `Done. ${actionSentence(done)}.`}</p>}
       <p className="mt-3 text-[11px] leading-snug text-faint">
-        From your own wallet on Base, gas paid by Front Run. {stock ? "A loan is liquidated if its health falls to 1: part of the collateral is sold to repay it, with a penalty. Stock prices only update during US market hours, so they can gap at the open." : "Lending carries smart-contract risk, and withdrawals wait if every dollar is lent out."}
+        From your own wallet on Solana; the app covers network fees and account rent when it can.{" "}
+        {borrowMarket
+          ? "A loan is liquidated if its health falls to 1: part of the collateral is sold to repay it, with a penalty. xStocks trade around the clock, but the shares don't, so prices can gap when the stock market opens. The issuer can freeze or pause xStocks."
+          : "Lending carries smart-contract risk, and withdrawals wait if every dollar is lent out."}
       </p>
     </Sheet>
   );
@@ -266,14 +326,15 @@ export function PositionCard({ p, onOpen }: { p: LendingPositionView; onOpen?: (
         <HealthBadge value={p.healthFactor} />
       </div>
       <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
+        <span className="text-faint">{VENUE_LABEL[m.venue]}</span>
         {Number(p.suppliedUsd) > 0 && (
           <span>
             Lent <span className="num text-ink">{formatUsd(p.suppliedUsd)}</span> at <span className="text-up">{apy(m.supplyApy)}</span>
           </span>
         )}
-        {Number(p.collateralQty) > 0 && (
+        {Number(p.collateralUsd) > 0 && (
           <span>
-            Collateral <span className="num text-ink">{p.collateralUsd ? formatUsd(p.collateralUsd) : `${p.collateralQty} ${m.collateral?.symbol}`}</span>
+            Collateral <span className="num text-ink">{formatUsd(p.collateralUsd)}</span> in {p.collateral.map((c) => c.ticker).join(", ")}
           </span>
         )}
         {Number(p.borrowedUsd) > 0 && (
@@ -281,7 +342,6 @@ export function PositionCard({ p, onOpen }: { p: LendingPositionView; onOpen?: (
             Owed <span className="num text-ink">{formatUsd(p.borrowedUsd)}</span> at {apy(m.borrowApy)}
           </span>
         )}
-        {p.liquidationPrice && <span>Liquidation {formatPrice(p.liquidationPrice)}</span>}
       </div>
     </Tag>
   );
@@ -296,9 +356,9 @@ export function LendingActionRow({ a }: { a: LendingActionView }) {
       </div>
       {a.reason && <p className="mt-1.5 rounded-lg bg-surface px-2.5 py-1.5 text-xs break-words whitespace-pre-wrap text-muted">{a.reason}</p>}
       {a.error && <p className="mt-1 text-xs text-down">{a.error}</p>}
-      {a.txHash && (
-        <a href={`https://basescan.org/tx/${a.txHash}`} target="_blank" rel="noreferrer" className="mt-1 inline-block text-xs text-faint underline">
-          View on Basescan
+      {a.txHash && /^[1-9A-HJ-NP-Za-km-z]{64,90}$/.test(a.txHash) && (
+        <a href={`https://solscan.io/tx/${a.txHash}`} target="_blank" rel="noreferrer" className="mt-1 inline-block text-xs text-faint underline">
+          View on Solscan
         </a>
       )}
     </div>

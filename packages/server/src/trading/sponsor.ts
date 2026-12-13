@@ -1,4 +1,4 @@
-import { withBuilderCode, type ChainKey } from "@frontrun/core";
+import { type ChainKey } from "@firstlight/core";
 import { concat, encodeFunctionData, parseAbi, type Hex } from "viem";
 import { entryPoint07Abi, entryPoint07Address } from "viem/account-abstraction";
 import { env } from "../env";
@@ -9,7 +9,10 @@ import { evmClient } from "../onchain";
 import { authContext, privy } from "./signer";
 
 /**
- * Gasless on-chain steps, the way FOMO does it: the user's wallet is upgraded in place with EIP-7702, and
+ * Gasless EVM steps, for selling a token that lives on an EVM chain (its one-time approval). Solana's own
+ * transactions get their fees from the app's Solana fee payer and gas vault instead (solana-gas.ts).
+ *
+ * The user's EVM wallet is upgraded in place with EIP-7702, and
  * Pimlico's paymaster pays for each user operation. The address and the funds stay where they are.
  *
  * Why this account contract, Alchemy's SMA-7702 v1.1.0, and not Pimlico's default:
@@ -23,9 +26,9 @@ import { authContext, privy } from "./signer";
 export const SMART_ACCOUNT_IMPLEMENTATION = "0x77021100bD87b7008E5E1989d0eB38555d0d0000";
 
 /** HyperEVM has the contract, but Pimlico doesn't list EIP-7702 support there. It keeps the gas top-up. */
-const SPONSORED_CHAINS: ReadonlySet<ChainKey> = new Set<ChainKey>(["arc", "robinhood", "base", "arbitrum", "ethereum", "bsc"]);
+const SPONSORED_CHAINS: ReadonlySet<ChainKey> = new Set<ChainKey>(["robinhood", "base", "arbitrum", "ethereum", "bsc"]);
 
-const CHAIN_IDS: Partial<Record<ChainKey, number>> = { arc: 5042, robinhood: 4663, base: 8453, arbitrum: 42161, ethereum: 1, bsc: 56 };
+const CHAIN_IDS: Partial<Record<ChainKey, number>> = { robinhood: 4663, base: 8453, arbitrum: 42161, ethereum: 1, bsc: 56 };
 
 /** The account's owner signs through its fallback validation, which this nonce key and prefix select. */
 const FALLBACK_NONCE_KEY = 1n;
@@ -41,9 +44,13 @@ export function sponsorshipConfigured(chain: ChainKey): boolean {
   return !!env().PIMLICO_API_KEY && SPONSORED_CHAINS.has(chain);
 }
 
-/** Whether every trade can run gasless, which is what the app assumes when it hides gas from people. */
+/**
+ * Whether trades run without the person holding gas, which is what the app assumes when it hides gas from people.
+ * On Solana that's the fee payer co-signing swaps (and the gas vault for everything else).
+ */
 export function gaslessEnabled(): boolean {
-  return sponsorshipConfigured("arc");
+  const e = env();
+  return !!(e.SOLANA_FEE_PAYER_PRIVATE_KEY ?? e.GAS_TOPUP_SOLANA_PRIVATE_KEY);
 }
 
 class PimlicoError extends Error {}
@@ -134,7 +141,7 @@ interface SponsorResult {
  * Sends one call from the user's wallet, with the gas paid for them, and waits for it to land. Returns
  * the hash of the transaction that carried it.
  */
-export async function sendSponsored(args: { walletId: string; sender: string; chain: ChainKey; to: string; data: string; value?: string; codes?: string[] }): Promise<Hex> {
+export async function sendSponsored(args: { walletId: string; sender: string; chain: ChainKey; to: string; data: string; value?: string }): Promise<Hex> {
   const { walletId, chain } = args;
   const sender = args.sender as Hex;
   const chainId = CHAIN_IDS[chain];
@@ -146,8 +153,7 @@ export async function sendSponsored(args: { walletId: string; sender: string; ch
       evmClient(chain).readContract({ address: entryPoint07Address, abi: entryPoint07Abi, functionName: "getNonce", args: [sender, FALLBACK_NONCE_KEY] }),
       pimlico<{ fast: { maxFeePerGas: string; maxPriorityFeePerGas: string } }>(chainId, "pimlico_getUserOperationGasPrice", []),
     ]);
-    // ERC-8021 puts the Builder Code on the operation's callData, before it's signed, rather than on the bundler's transaction.
-    const callData = withBuilderCode(encodeFunctionData({ abi: ACCOUNT_ABI, functionName: "execute", args: [args.to as Hex, BigInt(args.value ?? 0), args.data as Hex] }), args.codes);
+    const callData = encodeFunctionData({ abi: ACCOUNT_ABI, functionName: "execute", args: [args.to as Hex, BigInt(args.value ?? 0), args.data as Hex] });
     const operation = {
       sender,
       nonce: `0x${sequence.toString(16)}`,

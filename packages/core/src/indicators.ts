@@ -1,6 +1,6 @@
 /**
  * Technical indicators over OHLC candles, oldest first. Each returns one value per candle, null until it has
- * enough history. Veranta's candles carry no volume, so volume-based indicators (VWAP, OBV) aren't here:
+ * enough history. Perp candles here carry no volume, so volume-based indicators (VWAP, OBV) aren't here:
  * anything that needs volume would be made up.
  */
 export interface Ohlc {
@@ -294,7 +294,7 @@ export function defaultPerpSignal(s: IndicatorSnapshot, funding?: { long?: numbe
     }
   }
   if (funding?.long !== undefined && funding.short !== undefined) {
-    // Veranta's rate, as it reports it: positive means that side pays. This far from zero, it's paying a lot to stay in.
+    // The venue's rate: positive means that side pays. This far from zero, it's paying a lot to stay in.
     if (funding.long > 0.005) {
       score -= 1;
       reasons.push("Longs are paying a high funding rate: crowded long.");

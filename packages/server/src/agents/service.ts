@@ -5,38 +5,33 @@ import {
   AGENT_MAX_TRADE_USD,
   AGENT_MIN_TRADE_USD,
   AGENT_THINK_MINUTES,
-  ARC_USDC,
   CHAINS,
   D,
   modelShortName,
   toBaseUnits,
   type AgentDetailView,
-  type ArcMoveView,
   type AgentMessageView,
   type AgentRunView,
   type AgentsView,
   type AgentView,
   type CreateAgentInput,
-  type ExecStep,
-  type UpdateAgentInput, type PublicAgentView, type AgentDecisionView, type AgentActivity, AGENT_ACTIVITIES, HOME_CHAIN, HOME_USDC, HOME_USDC_DECIMALS } from "@frontrun/core";
+  type UpdateAgentInput, type PublicAgentView, type AgentDecisionView, type AgentActivity, AGENT_ACTIVITIES, HOME_USDC_DECIMALS } from "@firstlight/core";
 import { alias } from "drizzle-orm/pg-core";
 import { and, asc, desc, eq, gt, sql } from "drizzle-orm";
-import { encodeFunctionData, erc20Abi, type Hex } from "viem";
 import { db, schema } from "../db/client";
 import { env } from "../env";
 import { AppError, badRequest, conflict, notFound } from "../errors";
 import { logger } from "../logger";
 import { CHANNELS, publish } from "../redis";
 import { reputationOf } from "../reputation";
-import { agentEvmRules } from "../trading/policy";
+import { agentSolanaRules } from "../trading/policy";
+import { ownerUsdcAccount, prepareAgentReturn, submitSignedSolanaTx } from "../trading/solana-wallet";
 import { isPaperMode, signerStatus, usdcBalance } from "../trading/service";
 import { loadSigningWallets, performServerStep, privy, serverSigningConfigured, solanaSigningConfigured } from "../trading/signer";
 import { listOrders } from "../trading/orders";
 import { listPerps } from "../perps/service";
 import { approveFlash } from "../signerOps";
 import { buildPortfolio, ensureDevWallets, follow, toSummary, type UserRow } from "../users";
-import { registerAgentBuilderCode } from "../builder-codes";
-import { arcMoveStatus, moveArcUsdcToBase } from "../trading/move";
 import { agentModels, modelGatewayConfigured } from "./models";
 
 export type AgentRow = typeof schema.agents.$inferSelect;
@@ -172,23 +167,25 @@ export async function agentDetail(owner: { id: string }, id: string): Promise<Ag
 }
 
 /**
- * An agent gets wallets of its own, which its owner funds with however much they want it to have. Its
- * policy is the app's usual one plus a single way out: USDC back to the owner. That caps what can go wrong
- * at what was sent to it, and keeps its positions and record separate from its owner's on the leaderboard.
+ * An agent gets wallets of its own, which its owner funds with however much they want it to have. Its Solana
+ * wallet, where its USDC lives, gets the app's usual policy plus a single way out: USDC back to the owner's own
+ * USDC account. Its EVM wallet, which only holds tokens it bought on other chains, gets the shared policy, which
+ * can't send anything anywhere. That caps what can go wrong at what was sent to it, and keeps its positions and
+ * record separate from its owner's on the leaderboard.
  */
 async function createAgentWallets(owner: UserRow, user: UserRow) {
   if (isPaperMode()) return ensureDevWallets(user);
+  if (!solanaSigningConfigured()) throw conflict("agents_unavailable", "Agents need the Solana signer, which isn't set up on this server.");
   const e = env();
-  const ownerWallet = await db().query.wallets.findFirst({ where: and(eq(schema.wallets.userId, owner.id), eq(schema.wallets.chainType, "evm"), eq(schema.wallets.isEmbedded, true)) });
-  if (!ownerWallet) throw conflict("wallet_not_ready", "Your wallet is still being set up. Try again in a moment.");
+  const ownerSolana = await db().query.wallets.findFirst({ where: and(eq(schema.wallets.userId, owner.id), eq(schema.wallets.chainType, "solana"), eq(schema.wallets.isEmbedded, true)) });
+  if (!ownerSolana) throw conflict("wallet_not_ready", "Your wallet is still being set up. Try again in a moment.");
   const signer = e.PRIVY_SIGNER_ID!;
-  const policy = await privy().policies().create({ version: "1.0", name: `Front Run agent ${user.username}`, chain_type: "ethereum", owner_id: signer, rules: agentEvmRules(ownerWallet.address) });
-  const evm = await privy().wallets().create({ chain_type: "ethereum", owner_id: signer, policy_ids: [policy.id] });
+  const returnTo = await ownerUsdcAccount(ownerSolana.address);
+  const policy = await privy().policies().create({ version: "1.0", name: `Firstlight agent ${user.username}`, chain_type: "solana", owner_id: signer, rules: agentSolanaRules(returnTo) });
+  const solana = await privy().wallets().create({ chain_type: "solana", owner_id: signer, policy_ids: [policy.id] });
+  await db().insert(schema.wallets).values({ userId: user.id, chainType: "solana", address: solana.address, isEmbedded: true, privyWalletId: solana.id });
+  const evm = await privy().wallets().create({ chain_type: "ethereum", owner_id: signer, policy_ids: [e.PRIVY_POLICY_IDS!.split(",")[0]!.trim()] });
   await db().insert(schema.wallets).values({ userId: user.id, chainType: "evm", address: evm.address, isEmbedded: true, privyWalletId: evm.id });
-  if (solanaSigningConfigured()) {
-    const solana = await privy().wallets().create({ chain_type: "solana", owner_id: signer, policy_ids: [e.PRIVY_SOLANA_POLICY_IDS!.split(",")[0]!.trim()] });
-    await db().insert(schema.wallets).values({ userId: user.id, chainType: "solana", address: solana.address, isEmbedded: true, privyWalletId: solana.id });
-  }
 }
 
 /** Trading runs through the same one-tap path as anyone else, so the same caps hold on the agent's limits. */
@@ -230,8 +227,6 @@ export async function createAgent(owner: UserRow, input: CreateAgentInput): Prom
       .returning();
     await db().insert(schema.auditLog).values({ userId: owner.id, action: "agent_created", detail: { agentId: agent!.id, model: input.model } });
     await follow(owner.id, user.username);
-    const wallet = await db().query.wallets.findFirst({ where: and(eq(schema.wallets.userId, user.id), eq(schema.wallets.chainType, "evm")) });
-    if (wallet) await registerAgentBuilderCode(agent!.id, wallet.address);
     await ensureAgentCanTrade(user.id).catch((err) => logger.warn({ agentId: agent!.id, err: err instanceof Error ? err.message : err }, "agent approval deferred"));
     return await agentDetail(owner, agent!.id);
   } catch (err) {
@@ -331,12 +326,6 @@ export async function sendAgentMessage(owner: { id: string }, id: string, body: 
   return listAgentMessages(owner, id);
 }
 
-/** An agent's wallet can hold Arc USDC from before the move. Its owner moves it to Base the same way. */
-export async function agentArcMove(owner: { id: string }, id: string, move: boolean): Promise<ArcMoveView> {
-  const { user } = await ownedAgent(owner, id);
-  return move ? moveArcUsdcToBase(user.id) : arcMoveStatus(user.id);
-}
-
 export async function runAgentNow(owner: { id: string }, id: string): Promise<AgentDetailView> {
   const { agent } = await ownedAgent(owner, id);
   if (!agent.enabled) throw conflict("agent_paused", "Resume it first.");
@@ -357,19 +346,17 @@ export async function withdrawFromAgent(owner: { id: string }, id: string, amoun
       await tx.update(schema.users).set({ paperBalanceUsd: sql`${schema.users.paperBalanceUsd} + ${amount.toFixed()}` }).where(eq(schema.users.id, owner.id));
     });
   } else {
-    const ownerWallet = await db().query.wallets.findFirst({ where: and(eq(schema.wallets.userId, owner.id), eq(schema.wallets.chainType, "evm"), eq(schema.wallets.isEmbedded, true)) });
+    const ownerWallet = await db().query.wallets.findFirst({ where: and(eq(schema.wallets.userId, owner.id), eq(schema.wallets.chainType, "solana"), eq(schema.wallets.isEmbedded, true)) });
     if (!ownerWallet) throw conflict("wallet_not_ready", "Your wallet is still being set up. Try again in a moment.");
-    const step: ExecStep = {
-      id: "agent-withdraw",
-      kind: "evm_tx",
-      chain: HOME_CHAIN,
-      label: "Send USDC to the agent's owner",
-      to: HOME_USDC,
-      data: encodeFunctionData({ abi: erc20Abi, functionName: "transfer", args: [ownerWallet.address as Hex, toBaseUnits(amount.toFixed(), HOME_USDC_DECIMALS)] }),
-      waitForReceipt: true,
-    };
-    const result = await performServerStep(await loadSigningWallets(user.id), step, { userId: user.id, tradeId: "agent-withdraw" });
-    await db().insert(schema.auditLog).values({ userId: owner.id, action: "agent_withdrawn", detail: { agentId: id, amountUsd: amount.toFixed(), txHash: result.txHash } });
+    const agentWallets = await loadSigningWallets(user.id);
+    if (!agentWallets.solanaAddress) throw conflict("wallet_not_ready", "The agent's wallet isn't ready.");
+    // The app builds the transfer (to the owner's own USDC account, the only place the agent's policy lets it go),
+    // the agent's key signs it, and the app checks it's the same transaction before it goes out.
+    const prepared = await prepareAgentReturn(user.id, agentWallets.solanaAddress, ownerWallet.address, BigInt(toBaseUnits(amount.toFixed(HOME_USDC_DECIMALS, 1), HOME_USDC_DECIMALS)));
+    const signed = await performServerStep(agentWallets, { id: "agent-withdraw", kind: "svm_tx", chain: "solana", label: "Send USDC to the agent's owner", transactionBase64: prepared.transactionBase64, broadcast: false }, { userId: user.id, tradeId: randomUUID() });
+    if (!signed.signedTransaction) throw new Error("Privy returned no signed transaction.");
+    const { signature } = await submitSignedSolanaTx(user.id, signed.signedTransaction);
+    await db().insert(schema.auditLog).values({ userId: owner.id, action: "agent_withdrawn", detail: { agentId: id, amountUsd: amount.toFixed(), txHash: signature } });
   }
   await publish(CHANNELS.user(owner.id), { type: "balance", usdc: "0" });
   return agentDetail(owner, id);

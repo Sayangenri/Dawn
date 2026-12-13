@@ -1,4 +1,4 @@
-import { chainKeySchema, isValidAddress, normalizeAddress, timeframeSchema, type ChainKey } from "@frontrun/core";
+import { chainKeySchema, isValidAddress, normalizeAddress, timeframeSchema, type ChainKey } from "@firstlight/core";
 import {
   getPublicStats,
   listTrackerPosts,
@@ -17,7 +17,7 @@ import {
   positionForToken,
   searchTokens,
   stocksView,
-} from "@frontrun/server";
+} from "@firstlight/server";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { requireUser } from "../auth";
@@ -55,7 +55,7 @@ export async function registerMarketRoutes(app: FastifyInstance) {
 
   app.get("/v1/stats", async () => getPublicStats());
 
-  // Coinbase's tokenized stocks on Base, with Chainlink's share price next to the pool price.
+  // xStocks on Solana, with the share price (Pyth or Pacifica's oracle) next to the on-chain price.
   app.get("/v1/stocks", async () => stocksView());
 
   app.get("/v1/tokens/:chain/:address", async (req) => {

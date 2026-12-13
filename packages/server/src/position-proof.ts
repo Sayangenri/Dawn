@@ -1,25 +1,22 @@
 import {
   D,
   POSITION_ACTION_CODES,
-  POSITION_LEDGER_BASE,
   PROOF_CHAIN,
   applyFillToHeld,
   chainChange,
   returnSincePost,
-  toBaseUnits,
   tokenKey,
   type ChainKey,
   type PositionAction,
   type ThesisLive,
-} from "@frontrun/core";
+} from "@firstlight/core";
 import { and, asc, eq, gt, gte, inArray, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
-import { getAbiItem, keccak256, parseAbi, toBytes, type Address, type Hex } from "viem";
-import { findLogTx, isThesisSpecificFailure, relayerEnabled, relayerWrite } from "./anchoring";
+import { MEMO_PREFIX, isThesisSpecificFailure, relayerEnabled, writeOnce } from "./anchoring";
 import { db, schema } from "./db/client";
 import { logger } from "./logger";
 import { getPrices } from "./market/service";
 import { notify } from "./notifications";
-import { evmClient, tokenBalance } from "./onchain";
+import { tokenBalance } from "./onchain";
 import { CHANNELS, publish } from "./redis";
 import { isPaperMode, tokenRefFor } from "./trading/service";
 import { loadSigningWallets } from "./trading/signer";
@@ -27,21 +24,8 @@ import { loadSigningWallets } from "./trading/signer";
 /**
  * Keeps each thesis's badge true to what its author actually holds. Fills here update it straight away, and
  * a slower pass reads the author's wallet, which catches tokens that left without a trade here. Each change
- * is then written to Arc, where nobody can edit it. None of this ever blocks a trade or a post.
+ * is then written to Solana as a memo, where nobody can edit it. None of this ever blocks a trade or a post.
  */
-export const POSITION_LEDGER_ABI = parseAbi([
-  "event PositionRecorded(bytes32 indexed thesisHash, address indexed author, bytes32 indexed eventId, uint8 action, uint32 heldBps, uint256 priceE18, uint64 occurredAt)",
-  "error NotRelayer()",
-  "error ZeroHash()",
-  "error ZeroAddress()",
-  "error ZeroTime()",
-  "error AlreadyRecorded()",
-  "function record(bytes32 thesisHash, address author, bytes32 eventId, uint8 action, uint32 heldBps, uint256 priceE18, uint64 occurredAt)",
-  "function isRecorded(bytes32 eventId) view returns (bool)",
-  "function heldBpsOf(bytes32 thesisHash) view returns (uint32 heldBps, bool changed)",
-]);
-const RECORDED_EVENT = getAbiItem({ abi: POSITION_LEDGER_ABI, name: "PositionRecorded" });
-
 type Thesis = typeof schema.theses.$inferSelect;
 type PositionEvent = typeof schema.thesisPositionEvents.$inferSelect;
 
@@ -298,38 +282,31 @@ export async function trackThesisLows(): Promise<number> {
   return updated;
 }
 
-export function ledgerArgs(event: Pick<PositionEvent, "id" | "action" | "heldBps" | "priceUsd" | "occurredAt">, thesisHash: string, author: string) {
-  return [
-    thesisHash as Hex,
-    author as Address,
-    keccak256(toBytes(event.id)),
-    POSITION_ACTION_CODES[event.action],
-    event.heldBps,
-    event.priceUsd ? toBaseUnits(event.priceUsd, 18) : 0n,
-    BigInt(Math.floor(event.occurredAt.getTime() / 1000)),
-  ] as const;
+/**
+ * One position change as a memo: which thesis (by its anchored hash), which event, what happened, how much of
+ * the posted position is still held, at what price, and when. Fixed field order, so anyone can parse it.
+ */
+export function positionMemo(event: Pick<PositionEvent, "id" | "action" | "heldBps" | "priceUsd" | "occurredAt">, thesisHash: string): string {
+  const price = event.priceUsd ? D(event.priceUsd).toSignificantDigits(12).toFixed() : "0";
+  return [MEMO_PREFIX, "position", "v1", thesisHash, event.id, POSITION_ACTION_CODES[event.action], event.heldBps, price, Math.floor(event.occurredAt.getTime() / 1000)].join(":");
 }
 
 /**
- * Worker: writes position changes to Arc, oldest first. A change waits for its thesis to be anchored, since
+ * Worker: writes position changes on-chain, oldest first. A change waits for its thesis to be anchored, since
  * it's recorded against the hash that thesis was anchored under.
  */
 export async function anchorPositionEvents(limit = 10): Promise<number> {
-  if (!POSITION_LEDGER_BASE || !relayerEnabled() || isPaperMode()) return 0;
+  if (!relayerEnabled() || isPaperMode()) return 0;
   const rows = await db()
-    .select({ event: schema.thesisPositionEvents, hash: schema.theses.anchorHash, wallet: schema.wallets.address })
+    .select({ event: schema.thesisPositionEvents, hash: schema.theses.anchorHash })
     .from(schema.thesisPositionEvents)
     .innerJoin(schema.theses, eq(schema.theses.id, schema.thesisPositionEvents.thesisId))
-    .innerJoin(schema.wallets, and(eq(schema.wallets.userId, schema.theses.userId), eq(schema.wallets.chainType, "evm"), eq(schema.wallets.isEmbedded, true)))
     .where(and(isNull(schema.thesisPositionEvents.anchorTx), lt(schema.thesisPositionEvents.anchorAttempts, MAX_ATTEMPTS), isNotNull(schema.theses.anchorHash)))
     .orderBy(asc(schema.thesisPositionEvents.occurredAt))
     .limit(limit);
-  const ledger = POSITION_LEDGER_BASE as Address;
-  for (const { event, hash, wallet } of rows) {
-    const args = ledgerArgs(event, hash!, wallet);
+  for (const { event, hash } of rows) {
     try {
-      const recorded = await evmClient(PROOF_CHAIN).readContract({ address: ledger, abi: POSITION_LEDGER_ABI, functionName: "isRecorded", args: [args[2]] });
-      const txHash = recorded ? await findLogTx(ledger, RECORDED_EVENT, { eventId: args[2] }) : await relayerWrite({ address: ledger, abi: POSITION_LEDGER_ABI, functionName: "record", args });
+      const txHash = await writeOnce(positionMemo(event, hash!));
       await db().update(schema.thesisPositionEvents).set({ anchorTx: txHash, anchoredAt: new Date(), anchorChain: PROOF_CHAIN }).where(eq(schema.thesisPositionEvents.id, event.id));
       logger.info({ eventId: event.id, txHash }, "position change recorded on-chain");
       await announceChange(event.thesisId);

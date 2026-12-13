@@ -2,20 +2,24 @@ import {
   perpCloseSchema,
   perpMarginSchema,
   perpOpenSchema,
+  perpSymbolSchema,
   perpTpSlSchema,
-} from "@frontrun/core";
+  perpWithdrawSchema,
+} from "@firstlight/core";
 import {
   badRequest,
   closePerp,
   listPerps,
   notFound,
   openPerp,
+  perpAccount,
   perpCandles,
   perpMarket,
   perpMarkets,
   updatePerpMargin,
   updatePerpTpSl,
-} from "@frontrun/server";
+  withdrawPerpBalance,
+} from "@firstlight/server";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { requireTrader, requireUser } from "../auth";
@@ -30,7 +34,7 @@ const assetClasses = [
   "other",
 ] as const;
 
-/** Perpetuals on Veranta, on Base. Markets are public; positions belong to the signed-in person. */
+/** Perpetuals on Pacifica, on Solana. Markets are public; positions and the margin account belong to the signed-in person. */
 export async function registerPerpRoutes(app: FastifyInstance) {
   app.get("/v1/perps/markets", async (req) => {
     const q = z
@@ -44,26 +48,36 @@ export async function registerPerpRoutes(app: FastifyInstance) {
     };
   });
 
-  app.get("/v1/perps/markets/:pairIndex", async (req) => {
-    const { pairIndex } = z
-      .object({ pairIndex: z.coerce.number().int().min(0) })
-      .parse(req.params);
-    const market = await perpMarket(pairIndex);
+  app.get("/v1/perps/markets/:symbol", async (req) => {
+    const { symbol } = z.object({ symbol: perpSymbolSchema }).parse(req.params);
+    const market = await perpMarket(symbol);
     if (!market) throw notFound("That market");
     return market;
   });
 
-  app.get("/v1/perps/markets/:pairIndex/candles", async (req) => {
-    const { pairIndex } = z
-      .object({ pairIndex: z.coerce.number().int().min(0) })
-      .parse(req.params);
+  app.get("/v1/perps/markets/:symbol/candles", async (req) => {
+    const { symbol } = z.object({ symbol: perpSymbolSchema }).parse(req.params);
     const { tf } = z
       .object({
         tf: z.enum(["1m", "5m", "15m", "1h", "4h", "1d"]).default("15m"),
       })
       .parse(req.query);
-    return { items: await perpCandles(pairIndex, tf) };
+    return { items: await perpCandles(symbol, tf) };
   });
+
+  app.get("/v1/perps/account", async (req) => {
+    const user = await requireUser(req);
+    return perpAccount(user.id);
+  });
+
+  app.post(
+    "/v1/perps/account/withdraw",
+    { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } },
+    async (req) => {
+      const user = await requireTrader(req);
+      return withdrawPerpBalance(user.id, perpWithdrawSchema.parse(req.body));
+    },
+  );
 
   app.get("/v1/perps/positions", async (req) => {
     const user = await requireUser(req);

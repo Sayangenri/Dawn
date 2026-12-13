@@ -1,5 +1,5 @@
-import { isChainKey, isValidAddress, tokenKey, type ChainKey, type PriceTick, type ServerEvent, type ThesisLive, type ThesisView } from "@frontrun/core";
-import { CHANNELS, KEYS, appOrigins, db, getPrices, logger, markActive, newSubscriber, redis, schema } from "@frontrun/server";
+import { isChainKey, isValidAddress, tokenKey, type ChainKey, type PriceTick, type ServerEvent, type ThesisLive, type ThesisView } from "@firstlight/core";
+import { CHANNELS, KEYS, appOrigins, db, getPrices, logger, markActive, newSubscriber, redis, schema } from "@firstlight/server";
 import { and, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { Server, type Socket } from "socket.io";
@@ -35,7 +35,8 @@ export async function attachWebsocket(app: FastifyInstance): Promise<() => Promi
           await db()
             .select({ address: schema.wallets.address })
             .from(schema.wallets)
-            .where(and(eq(schema.wallets.userId, user.id), eq(schema.wallets.chainType, "evm")))
+            // USDC lives in the Solana wallet, so that's the one the balance watcher reads.
+            .where(and(eq(schema.wallets.userId, user.id), eq(schema.wallets.chainType, "solana"), eq(schema.wallets.isEmbedded, true)))
         ).map((w) => w.address)
       : [];
     next();
@@ -107,7 +108,8 @@ export async function attachWebsocket(app: FastifyInstance): Promise<() => Promi
 
   subscriber.on("pmessage", (_pattern, channel, raw) => {
     try {
-      const userId = channel.slice("chan:user:".length);
+      const userId = CHANNELS.userIdFrom(channel);
+      if (!userId) return;
       const event = JSON.parse(raw) as ServerEvent;
       io.to(`user:${userId}`).emit(event.type, event);
     } catch (err) {

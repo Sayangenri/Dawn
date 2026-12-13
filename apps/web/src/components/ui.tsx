@@ -1,13 +1,13 @@
 "use client";
 
-import { CHAINS, formatPct, type ChainKey, type UserSummary } from "@frontrun/core";
+import { CHAINS, formatPct, type ChainKey, type UserSummary } from "@firstlight/core";
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 const AVATAR_PALETTE: Array<[string, string]> = [
-  ["#6deab2", "#0f5a4a"],
-  ["#5ac4f1", "#123f66"],
+  ["#b8a2ff", "#2e1f66"],
+  ["#ffb37a", "#5c3117"],
   ["#00e6ba", "#0b4a52"],
   ["#7c9bff", "#1d2c6b"],
   ["#35db98", "#124a3a"],
@@ -225,7 +225,7 @@ export function PillFilter<T extends string | number>({
   onChange,
   className = "",
 }: {
-  options: Array<{ value: NoInfer<T>; label: string; icon?: ReactNode }>;
+  options: Array<{ value: NoInfer<T>; label: string; icon?: ReactNode; featured?: boolean; badge?: string }>;
   value: T;
   onChange(value: NoInfer<T>): void;
   className?: string;
@@ -239,11 +239,18 @@ export function PillFilter<T extends string | number>({
           onClick={() => onChange(o.value)}
           aria-pressed={o.value === value}
           className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
-            o.value === value ? "border-ink/50 bg-raised text-ink" : "border-line text-muted hover:text-ink"
+            o.featured
+              ? o.value === value
+                ? "border-signal/70 bg-signal/15 text-ink"
+                : "border-signal/30 text-signal hover:border-signal/60"
+              : o.value === value
+                ? "border-ink/50 bg-raised text-ink"
+                : "border-line text-muted hover:text-ink"
           }`}
         >
           {o.icon}
           {o.label}
+          {o.badge && <span className="rounded bg-signal/20 px-1 py-px text-[9px] font-semibold tracking-wide text-signal uppercase">{o.badge}</span>}
         </button>
       ))}
     </div>

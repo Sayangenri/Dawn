@@ -1,6 +1,6 @@
 "use client";
 
-import { STOCK_ORACLE_GAP, formatPrice, formatUsd, stockPriceGap, stockToken, type StockView } from "@frontrun/core";
+import { STOCK_ORACLE_GAP, formatPrice, formatUsd, stockPriceGap, stockToken, type StockView } from "@firstlight/core";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { api } from "@/lib/api";
@@ -19,7 +19,7 @@ function gapPct(s: StockView): number | null {
 export function StockRow({ s, held }: { s: StockView; held?: { qty: string; valueUsd: string | null } }) {
   const gap = gapPct(s);
   return (
-    <Link href={`/token/base/${s.address}`} className="grid grid-cols-[1fr_auto_auto] items-center gap-3 py-3 hover:bg-surface">
+    <Link href={`/token/solana/${s.address}`} className="grid grid-cols-[1fr_auto_auto] items-center gap-3 py-3 hover:bg-surface">
       <div className="flex min-w-0 items-center gap-3">
         <TokenIcon symbol={s.symbol} imageUrl={s.imageUrl} size={36} />
         <div className="min-w-0">
@@ -49,7 +49,7 @@ export function StockRow({ s, held }: { s: StockView; held?: { qty: string; valu
 
 /** On a stock token's own page: what it is, and the share price it should sit near. */
 export function StockNote({ chain, address }: { chain: string; address: string }) {
-  const def = chain === "base" ? stockToken(address) : undefined;
+  const def = chain === "solana" ? stockToken(address) : undefined;
   const stocks = useStocks(!!def);
   if (!def) return null;
   const s = stocks.data?.stocks.find((x) => x.ticker === def.ticker);
@@ -60,11 +60,11 @@ export function StockNote({ chain, address }: { chain: string; address: string }
         <p className="font-medium">Tokenized {def.name} stock</p>
       </div>
       <p className="mt-1.5 text-xs leading-snug text-muted">
-        Coinbase&apos;s token for one {def.name} share, on Base.
+        {def.symbol} is an xStock: a Solana token backed one-for-one by a real {def.name} share{s && s.multiplier !== 1 ? `, adjusted for dividends and splits (one token is ${s.multiplier.toFixed(4)} shares)` : ""}.
         {s?.sharePriceUsd ? (
           <>
             {" "}
-            The share price is <span className="num text-ink">{formatUsd(s.sharePriceUsd)}</span> on Chainlink
+            The share price is <span className="num text-ink">{formatUsd(s.sharePriceUsd)}</span> on {s.sharePriceSource === "pyth" ? "Pyth" : "Pacifica's oracle"}
             {gap !== null ? `, and the token trades ${Math.abs(gap) < 0.05 ? "at it" : `${Math.abs(gap).toFixed(2)}% ${gap > 0 ? "above" : "below"} it`}` : ""}.
           </>
         ) : null}{" "}

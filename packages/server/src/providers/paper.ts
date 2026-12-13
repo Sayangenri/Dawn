@@ -1,4 +1,4 @@
-import { D } from "@frontrun/core";
+import { D } from "@firstlight/core";
 import type { ProviderQuote, RouteProvider, RouteRequest, StatusUpdate } from "./types";
 import { isCrossChain } from "./types";
 

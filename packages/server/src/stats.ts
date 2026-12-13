@@ -1,4 +1,4 @@
-import { D, type ChainKey, type LendingStats, type PerpStats, type StatsBucket, type StatsTotals, type StatsView } from "@frontrun/core";
+import { D, type ChainKey, type LendingStats, type PerpStats, type StatsBucket, type StatsTotals, type StatsView } from "@firstlight/core";
 import { and, desc, eq, gte, sql, type SQL } from "drizzle-orm";
 import { db, schema } from "./db/client";
 import { env } from "./env";

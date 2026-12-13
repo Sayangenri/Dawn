@@ -1,5 +1,5 @@
-import { signerCapsSchema, signerGrantSchema } from "@frontrun/core";
-import { approveFlash, grantSigner, revokeApprovals, revokeSigner, signerStatus, updateCaps } from "@frontrun/server";
+import { signerCapsSchema, signerGrantSchema } from "@firstlight/core";
+import { approveFlash, grantSigner, revokeApprovals, revokeSigner, signerStatus, updateCaps } from "@firstlight/server";
 import type { FastifyInstance } from "fastify";
 import { requireUser } from "../auth";
 

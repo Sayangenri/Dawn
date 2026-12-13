@@ -1,76 +1,72 @@
 import { describe, expect, it } from "vitest";
 import {
+  BORROW_MARKET_ID,
+  LENDING_MARKETS,
   LENDING_MIN_HEALTH,
-  STOCK_MARKETS,
   STOCK_TOKENS,
-  aaveRayToApy,
+  collateralStocks,
+  fromKaminoSf,
+  isSolanaAddress,
   lendingActionSchema,
   lendingHealthFactor,
-  lendingLiquidationPrice,
+  lendingMarketDef,
   lendingMaxBorrow,
   lendingMaxCollateralOut,
-  ratePerSecondToApy,
-  stockMarketParams,
-  stockToken,
 } from "../src";
 
 describe("lending math", () => {
-  it("health factor and liquidation price agree", () => {
-    // 2 shares at $150 with a 62.5% LLTV can carry $187.50 of debt before liquidation.
-    expect(lendingHealthFactor(300, 100, 0.625)).toBeCloseTo(1.875);
-    expect(lendingHealthFactor(300, 0, 0.625)).toBeNull();
-    const liq = lendingLiquidationPrice(2, 100, 0.625)!;
-    expect(liq).toBeCloseTo(80);
-    expect(lendingHealthFactor(2 * liq, 100, 0.625)).toBeCloseTo(1);
+  it("reads health as the liquidation limit over the debt", () => {
+    // $1,000 of NVDAx at a 65% liquidation LTV can carry $650 of debt before liquidation.
+    expect(lendingHealthFactor(650, 400)).toBeCloseTo(1.625);
+    expect(lendingHealthFactor(650, 0)).toBeNull();
   });
 
-  it("max borrow stops at the safety margin", () => {
-    const room = lendingMaxBorrow(300, 0, 0.625);
-    expect(room).toBeCloseTo(150);
-    expect(lendingHealthFactor(300, room, 0.625)).toBeCloseTo(LENDING_MIN_HEALTH);
-    expect(lendingMaxBorrow(300, 200, 0.625)).toBe(0);
+  it("caps borrowing at Kamino's limit and at the app's health margin, whichever is lower", () => {
+    // Borrow limit (max LTV 55%) is $550; the liquidation limit is $650, so health 1.25 allows $520.
+    expect(lendingMaxBorrow(550, 650, 0)).toBeCloseTo(650 / LENDING_MIN_HEALTH);
+    expect(lendingMaxBorrow(400, 650, 0)).toBeCloseTo(400);
+    expect(lendingMaxBorrow(550, 650, 600)).toBe(0);
   });
 
-  it("collateral out keeps the loan above the margin", () => {
-    expect(lendingMaxCollateralOut(2, 150, 0, 0.625)).toBe(2);
-    const out = lendingMaxCollateralOut(2, 150, 100, 0.625);
-    expect(lendingHealthFactor((2 - out) * 150, 100, 0.625)).toBeCloseTo(LENDING_MIN_HEALTH);
-    expect(lendingMaxCollateralOut(2, 150, 200, 0.625)).toBe(0);
+  it("lets collateral out only as far as keeps the position healthy", () => {
+    const totals = { borrowLimitUsd: 550, liquidationLimitUsd: 650, borrowedUsd: 200 };
+    // 10 shares at $100: health needs $250 of liquidation limit, so $400 of the $650 is spare, about 6.15 shares.
+    const out = lendingMaxCollateralOut(10, 100, 0.55, 0.65, totals);
+    expect(out).toBeCloseTo(400 / 65);
+    expect(lendingMaxCollateralOut(10, 100, 0.55, 0.65, { ...totals, borrowedUsd: 0 })).toBe(10);
+    expect(lendingMaxCollateralOut(10, 100, 0.55, 0.65, { ...totals, borrowedUsd: 1000 })).toBe(0);
   });
 
-  it("converts protocol rates to yearly percentages", () => {
-    // 5% a year continuously compounded, as Morpho's per-second wad rate.
-    const perSecond = BigInt(Math.round((Math.log(1.05) / 31_536_000) * 1e18));
-    expect(ratePerSecondToApy(perSecond)).toBeCloseTo(5, 3);
-    // Aave quotes APR in ray; 4.377% APR compounds to about 4.47%.
-    expect(aaveRayToApy(43_773_209_916_931_971_471_685_033n)).toBeCloseTo(4.474, 2);
+  it("decodes Kamino's 60-bit fixed point values", () => {
+    expect(fromKaminoSf((5n << 60n) + (1n << 59n))).toBeCloseTo(5.5);
+    expect(fromKaminoSf("0")).toBe(0);
+    // A real deposit's market value: 22950470848596959343611 / 2^60 is about $19,906.
+    expect(fromKaminoSf("22950470848596959343611")).toBeCloseTo(19906.3, 0);
   });
 });
 
-describe("stock markets", () => {
-  it("every market points at a known stock token with a sane LLTV", () => {
-    for (const m of STOCK_MARKETS) {
-      const p = stockMarketParams(m);
-      expect(stockToken(m.ticker)?.address).toBe(p.collateralToken);
-      expect(Number(m.lltv) / 1e18).toBeGreaterThan(0.5);
-      expect(Number(m.lltv) / 1e18).toBeLessThan(0.8);
+describe("lending catalogue", () => {
+  it("lists only Solana venues with valid addresses", () => {
+    expect(LENDING_MARKETS.map((m) => m.venue).sort()).toEqual(["jupiter_earn", "kamino_borrow", "kamino_earn", "kamino_earn"]);
+    for (const m of LENDING_MARKETS) {
+      expect(isSolanaAddress(m.usdcReserve)).toBe(true);
+      if (m.market) expect(isSolanaAddress(m.market)).toBe(true);
     }
-    expect(new Set(STOCK_MARKETS.map((m) => m.id)).size).toBe(STOCK_MARKETS.length);
-    expect(STOCK_MARKETS.filter((m) => m.ours).map((m) => m.ticker).sort()).toEqual(["AMZN", "MSFT", "TSLA"]);
+    expect(lendingMarketDef(BORROW_MARKET_ID)?.venue).toBe("kamino_borrow");
   });
 
-  it("finds tokens by ticker, symbol or address", () => {
-    const nvda = STOCK_TOKENS[0]!;
-    expect(stockToken("nvda")).toBe(nvda);
-    expect(stockToken("NVDAc")).toBe(nvda);
-    expect(stockToken(nvda.address.toLowerCase())).toBe(nvda);
-    expect(stockToken("DOGE")).toBeUndefined();
+  it("offers every xStock with a Kamino reserve as collateral", () => {
+    const stocks = collateralStocks();
+    expect(stocks.length).toBeGreaterThan(5);
+    expect(stocks.every((s) => s.kaminoReserve && isSolanaAddress(s.kaminoReserve) && isSolanaAddress(s.address))).toBe(true);
+    expect(new Set(STOCK_TOKENS.map((s) => s.address)).size).toBe(STOCK_TOKENS.length);
   });
 
-  it("needs an amount unless it's everything", () => {
-    expect(lendingActionSchema.safeParse({ marketId: "aave-usdc", action: "supply" }).success).toBe(false);
-    expect(lendingActionSchema.safeParse({ marketId: "aave-usdc", action: "supply", amount: "0" }).success).toBe(false);
-    expect(lendingActionSchema.safeParse({ marketId: "aave-usdc", action: "supply", amount: "12.5" }).success).toBe(true);
-    expect(lendingActionSchema.safeParse({ marketId: "aave-usdc", action: "withdraw", max: true }).success).toBe(true);
+  it("needs an amount or max, and a stock for collateral moves", () => {
+    expect(lendingActionSchema.safeParse({ marketId: "jupiter-usdc", action: "supply", amount: "10" }).success).toBe(true);
+    expect(lendingActionSchema.safeParse({ marketId: "jupiter-usdc", action: "withdraw", max: true }).success).toBe(true);
+    expect(lendingActionSchema.safeParse({ marketId: "jupiter-usdc", action: "supply" }).success).toBe(false);
+    expect(lendingActionSchema.safeParse({ marketId: BORROW_MARKET_ID, action: "supply_collateral", amount: "1" }).success).toBe(false);
+    expect(lendingActionSchema.safeParse({ marketId: BORROW_MARKET_ID, action: "supply_collateral", amount: "1", asset: "NVDA" }).success).toBe(true);
   });
 });

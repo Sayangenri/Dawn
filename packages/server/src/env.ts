@@ -25,8 +25,8 @@ const optional = z
 
 const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
-  APP_ORIGIN: z.string().default("http://localhost:3000"),
-  API_PORT: z.coerce.number().default(4000),
+  APP_ORIGIN: z.string().default("http://localhost:3100"),
+  API_PORT: z.coerce.number().default(4100),
   LOG_LEVEL: z.string().default("info"),
 
   DATABASE_URL: z.string().min(1),
@@ -45,15 +45,39 @@ const schema = z.object({
   PRIVY_SOLANA_POLICY_IDS: optional,
 
   FLASH_API_KEY: optional,
-  /** The app's fee on every trade, in basis points. It applies on every route that can collect one. */
+  /**
+   * The app's fee on every trade, in basis points. Flash takes it as its integrator fee. Jupiter takes it as a
+   * referral fee, which it only accepts between 50 and 255 bps (and keeps 20% of), so outside that range Jupiter
+   * trades carry no app fee.
+   */
   FLASH_INTEGRATOR_FEE_BPS: z.coerce.number().min(0).max(1000).default(50),
-  /** Receives the fee on Uniswap trades. Flash pays its fee into the Definitive account instead. */
-  FEE_RECIPIENT_ADDRESS: optional,
   /** Set to 0.005 once a fee wallet is set up at portal.li.fi. Until then LI.FI is only a last resort. */
   LIFI_FEE: optional,
-  UNISWAP_API_KEY: optional,
   LIFI_API_KEY: optional,
-  LIFI_INTEGRATOR: z.string().default("frontrun"),
+
+  /** Jupiter's API key (portal.jup.ag). Without one, swaps use the keyless lite host, which is heavily rate limited. */
+  JUPITER_API_KEY: optional,
+  /** Jupiter referral account that collects the app fee. Its fee token accounts (USDC, SOL) must be initialised first. */
+  JUPITER_REFERRAL_ACCOUNT: optional,
+  /**
+   * Co-signs Jupiter swaps as the fee payer, so users never need SOL to trade. Keep only SOL in it. Falls back to
+   * GAS_TOPUP_SOLANA_PRIVATE_KEY. Base58, or the JSON byte array Solana tools export.
+   */
+  SOLANA_FEE_PAYER_PRIVATE_KEY: optional,
+  /** Most SOL the fee payer spends on one user's swaps in a day (fees plus new token accounts' rent), in lamports. */
+  SOLANA_PAYER_DAILY_LAMPORTS_PER_USER: z.coerce.number().int().min(0).default(20_000_000),
+  /** Most SOL the fee payer may lose on a single swap, checked by simulation before it signs, in lamports. */
+  SOLANA_PAYER_MAX_LAMPORTS_PER_TX: z.coerce.number().int().min(0).default(6_000_000),
+
+  /** Pacifica builder code, if the app has one approved: users approve it once and pay its fee on each order. */
+  PACIFICA_BUILDER_CODE: optional,
+  /** The builder fee each user approves, as a fraction (0.0005 is 5 bps). */
+  PACIFICA_BUILDER_FEE_RATE: z.string().regex(/^0?\.\d+$/).default("0.0005"),
+
+  /** Pyth Hermes, for share prices. Pyth now requires a key for prices; without one, share prices come from Pacifica's oracle. */
+  PYTH_HERMES_URL: z.string().default("https://hermes.pyth.network"),
+  PYTH_API_KEY: optional,
+  LIFI_INTEGRATOR: z.string().default("firstlight"),
   COINGECKO_API_KEY: optional,
   COINGECKO_PLAN: z.enum(["demo", "pro"]).default("demo"),
   /** The key's monthly call credit, spread over the days. Defaults to 10,000 on demo and 100,000 on pro. */
@@ -71,9 +95,12 @@ const schema = z.object({
   HYPEREVM_RPC_URL: optional,
   SOLANA_RPC_URL: optional,
 
-  /** Funds small native top-ups when Privy can't sponsor a sell's setup. Leave unset to disable. */
+  /** Funds small native top-ups on EVM chains, so a first sell of an EVM token can be approved. Leave unset to disable. */
   GAS_TOPUP_PRIVATE_KEY: optional,
-  /** The Solana gas vault: base58, or the JSON byte array that Solana tools export. */
+  /**
+   * The Solana gas vault: sends a little SOL to wallets for the transactions the fee payer doesn't co-sign
+   * (lending, perps deposits, withdrawals). Base58, or the JSON byte array that Solana tools export.
+   */
   GAS_TOPUP_SOLANA_PRIVATE_KEY: optional,
 
   /** Pays gas for users through Pimlico's paymaster. While unset, every step falls back to the old path. */
@@ -90,10 +117,11 @@ const schema = z.object({
   /** Seconds between X tracker requests. Lower is fresher and costs more. Free accounts are limited to one every 5 seconds. */
   X_TRACKER_INTERVAL_SECONDS: z.coerce.number().min(5).default(20),
 
-  /** ThesisRegistry on Arc. While unset, theses simply aren't anchored. */
-  THESIS_REGISTRY_ADDRESS: optional,
-  /** Pays to anchor theses. Falls back to the gas top-up wallet. */
-  ANCHOR_RELAYER_PRIVATE_KEY: optional,
+  /**
+   * Writes proofs (thesis anchors, position history, reputation) as SPL Memos on Solana. While unset, nothing is
+   * anchored. Use a dedicated key: its memo history is the public record. Base58 or a JSON byte array.
+   */
+  ANCHOR_RELAYER_SOLANA_PRIVATE_KEY: optional,
 
   VAPID_PUBLIC_KEY: optional,
   VAPID_PRIVATE_KEY: optional,
@@ -150,6 +178,8 @@ export function assertSafeForProduction(e: Env) {
   if (e.TRADING_MODE === "paper") problems.push("TRADING_MODE=paper is not allowed in production");
   if (!e.PRIVY_APP_ID || !e.PRIVY_APP_SECRET) problems.push("PRIVY_APP_ID and PRIVY_APP_SECRET are required");
   if (!e.FLASH_API_KEY) problems.push("FLASH_API_KEY is required");
+  // The public Solana RPC rate-limits hard enough to fail trades under any real load.
+  if (!e.SOLANA_RPC_URL) problems.push("SOLANA_RPC_URL is required (a dedicated RPC, not the public endpoint)");
   const origins = appOrigins(e);
   if (!origins.length || origins.some((o) => !o.startsWith("https://"))) problems.push("APP_ORIGIN must be https");
   if (problems.length) throw new Error(`Refusing to start:\n  ${problems.join("\n  ")}`);

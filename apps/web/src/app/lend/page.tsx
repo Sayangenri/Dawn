@@ -1,6 +1,6 @@
 "use client";
 
-import { formatUsd, type LendingAction, type LendingMarketView } from "@frontrun/core";
+import { formatUsd, type LendingAction, type LendingMarketView } from "@firstlight/core";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
@@ -18,8 +18,8 @@ export default function LendPage() {
   const history = useQuery({ queryKey: ["lending-actions"], queryFn: () => api.lendingActions(), enabled: status === "in" && tab === "history" });
 
   const all = markets.data?.items ?? [];
-  const earn = [...all].sort((a, b) => (a.venue === "morpho_market" ? 1 : 0) - (b.venue === "morpho_market" ? 1 : 0));
-  const borrow = all.filter((m) => m.venue === "morpho_market");
+  const earn = all.filter((m) => m.venue !== "kamino_borrow").sort((a, b) => (b.supplyApy ?? 0) - (a.supplyApy ?? 0));
+  const borrow = all.filter((m) => m.venue === "kamino_borrow");
   const positions = me.data?.positions ?? [];
   const positionFor = (id: string) => positions.find((p) => p.market.id === id);
 
@@ -28,7 +28,7 @@ export default function LendPage() {
       <PageTitle>Lend & borrow</PageTitle>
       <div className="px-4 pb-8">
         <DesksSwitch current="lend" />
-        <p className="mb-4 text-sm text-muted">Earn on idle USDC with Aave and Morpho, or borrow USDC against tokenized stocks without selling them. All on Base, from your own wallet.</p>
+        <p className="mb-4 text-sm text-muted">Earn on idle USDC with Kamino and Jupiter Lend, or borrow USDC against xStocks without selling them. Solana venues only, from your own wallet.</p>
 
         {status === "in" && me.data && (positions.length > 0 || me.data.stocks.length > 0) && (
           <section className="mb-6">
@@ -39,7 +39,7 @@ export default function LendPage() {
             </div>
             <div className="space-y-2">
               {positions.map((p) => (
-                <PositionCard key={p.market.id} p={p} onOpen={() => setOpen({ market: p.market, action: Number(p.borrowedUsd) > 0 ? "repay" : p.market.venue === "morpho_market" && Number(p.collateralQty) > 0 ? "borrow" : "withdraw" })} />
+                <PositionCard key={p.market.id} p={p} onOpen={() => setOpen({ market: p.market, action: Number(p.borrowedUsd) > 0 ? "repay" : p.market.venue === "kamino_borrow" ? "borrow" : "withdraw" })} />
               ))}
             </div>
             {me.data.stocks.length > 0 && (
@@ -91,11 +91,11 @@ export default function LendPage() {
         )}
         {tab === "borrow" && (
           <p className="mt-4 text-xs leading-snug text-faint">
-            Available is the USDC sitting in each market right now, which is what a borrow here can take. Morpho also runs fixed-rate, fixed-term markets (Midnight) whose offers show separately on Morpho&apos;s own app; those aren&apos;t borrowable through Front Run yet. Need collateral?{" "}
+            Available is the USDC free in Kamino&apos;s xStocks market right now, which is what a borrow can take. Each stock counts at its own limit, set by Kamino, and only the xStocks Kamino lists can be posted. Need collateral?{" "}
             <Link href="/stocks" className="font-medium text-signal">
-              Buy stock tokens
+              Buy xStocks
             </Link>{" "}
-            first. Front Run created the TSLA, AMZN and MSFT markets on Morpho, using Morpho's own oracle factory and Chainlink's Coinbase price feeds, the same setup as Morpho's listed stock markets. New markets start with little USDC to borrow until people lend into them.
+            first.
           </p>
         )}
       </div>

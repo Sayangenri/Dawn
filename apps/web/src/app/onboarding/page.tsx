@@ -1,6 +1,6 @@
 "use client";
 
-import { formatUsd, usernameSchema } from "@frontrun/core";
+import { formatUsd, usernameSchema } from "@firstlight/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -82,7 +82,7 @@ function DepositStep({ onSkip }: { onSkip(): void }) {
     <div className="px-4 pt-6">
       <p className="text-xs font-medium text-muted">Step 2 of 3</p>
       <h1 className="mt-1 text-2xl font-semibold tracking-tight">Add USDC</h1>
-      <p className="mt-1 text-muted">One balance on Base covers every trade on every chain. You never need another token.</p>
+      <p className="mt-1 text-muted">One USDC balance on Solana covers every trade on every chain. You never need another token.</p>
       <LinkButton href="/deposit" className="mt-5 block w-full">
         Add funds
       </LinkButton>

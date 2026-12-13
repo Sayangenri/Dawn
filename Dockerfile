@@ -1,12 +1,12 @@
-# Builds the API or the workers: docker build --build-arg APP=api -t frontrun-api .
+# Builds the API or the workers: docker build --build-arg APP=api -t firstlight-api .
 FROM node:22-slim AS build
 ARG APP=api
 WORKDIR /repo
 RUN corepack enable
 COPY . .
-RUN pnpm install --frozen-lockfile --filter "@frontrun/${APP}..."
-RUN pnpm --filter "@frontrun/${APP}" build
-RUN pnpm --filter "@frontrun/${APP}" --prod deploy --legacy /out
+RUN pnpm install --frozen-lockfile --filter "@firstlight/${APP}..."
+RUN pnpm --filter "@firstlight/${APP}" build
+RUN pnpm --filter "@firstlight/${APP}" --prod deploy --legacy /out
 RUN cp -R "apps/${APP}/dist" /out/dist
 
 FROM node:22-slim

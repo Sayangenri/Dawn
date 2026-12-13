@@ -3,12 +3,11 @@ import type { AgentActivity, AgentDecisionView, AgentDetailView, AgentMessageVie
 import type { OrderType } from "./routing";
 import type { LendingActionInput, LendingActionView, LendingMarketView, LendingPositionView, LendingSummaryView } from "./lending";
 import type { StocksView } from "./stocks";
-import type { PerpAssetClass, PerpMarketView, PerpOpenInput, PerpPositionView } from "./perps";
+import type { PerpAccountView, PerpAssetClass, PerpMarketView, PerpOpenInput, PerpPositionView } from "./perps";
 import type { CreateAgentInput, UpdateAgentInput } from "./schemas";
 import type { CopySettingInput } from "./schemas";
 import type {
   ApiErrorBody,
-  ArcMoveView,
   BalanceView,
   Candle,
   BasketToken,
@@ -37,6 +36,7 @@ import type {
   ThesisView,
   Timeframe,
   TokenDetail,
+  PreparedSolanaTxView,
   TokenListItem,
   TraderResult,
   TradeView,
@@ -103,14 +103,13 @@ export class ApiClient {
   syncMe = () => this.request<MeView>("POST", "/v1/me/sync", { body: {} });
   updateMe = (body: { username?: string; avatarUrl?: string | null }) => this.request<MeView>("PATCH", "/v1/me", { body });
   balance = () => this.request<BalanceView>("GET", "/v1/me/balance");
-  prepareWithdrawal = () => this.request<{ sent: boolean }>("POST", "/v1/me/withdraw/gas");
-  arcMove = () => this.request<ArcMoveView>("GET", "/v1/me/arc-move");
-  moveArcToBase = () => this.request<ArcMoveView>("POST", "/v1/me/arc-move");
-  agentArcMove = (id: string) => this.request<ArcMoveView>("GET", `/v1/agents/${id}/arc-move`);
-  moveAgentArcToBase = (id: string) => this.request<ArcMoveView>("POST", `/v1/agents/${id}/arc-move`);
+  prepareWithdrawal = (body: { to: string; amountUsd: string }) => this.request<PreparedSolanaTxView>("POST", "/v1/me/withdraw/prepare", { body });
+  submitSolanaTx = (signedTransaction: string) => this.request<{ signature: string; kind: string }>("POST", "/v1/me/solana/submit", { body: { signedTransaction } });
   perpMarkets = (query: { assetClass?: PerpAssetClass; q?: string } = {}) => this.request<{ items: PerpMarketView[] }>("GET", "/v1/perps/markets", { query });
-  perpMarket = (pairIndex: number) => this.request<PerpMarketView>("GET", `/v1/perps/markets/${pairIndex}`);
-  perpCandles = (pairIndex: number, tf: Timeframe) => this.request<{ items: Candle[] }>("GET", `/v1/perps/markets/${pairIndex}/candles`, { query: { tf } });
+  perpMarket = (symbol: string) => this.request<PerpMarketView>("GET", `/v1/perps/markets/${encodeURIComponent(symbol)}`);
+  perpCandles = (symbol: string, tf: Timeframe) => this.request<{ items: Candle[] }>("GET", `/v1/perps/markets/${encodeURIComponent(symbol)}/candles`, { query: { tf } });
+  perpAccount = () => this.request<PerpAccountView>("GET", "/v1/perps/account");
+  withdrawPerpBalance = (body: { amountUsd?: string; max?: boolean }) => this.request<PerpAccountView>("POST", "/v1/perps/account/withdraw", { body });
   perpPositions = (status?: "open" | "closed") => this.request<{ items: PerpPositionView[] }>("GET", "/v1/perps/positions", { query: status ? { status } : {} });
   openPerp = (body: PerpOpenInput) => this.request<PerpPositionView>("POST", "/v1/perps/positions", { body });
   closePerp = (id: string, percent = 100) => this.request<PerpPositionView>("POST", `/v1/perps/positions/${id}/close`, { body: { percent } });

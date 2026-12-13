@@ -40,57 +40,61 @@ export interface ChainInfo {
   accent: string;
 }
 
-/** Arc USDC: same balance, two interfaces. Native gas side is 18 decimals, ERC-20 side is 6. */
+/** Arc's USDC precompile. Arc is one more chain to trade on; it isn't where balances live. */
 export const ARC_USDC = "0x3600000000000000000000000000000000000000";
 export const PERMIT2 = "0x000000000022D473030F116dDEE9F6B43aC78BA3";
-/** DefinitiveFlashAllowance, the spender in the one-tap approval. It's at the same address on Base and Arc. */
+/** DefinitiveFlashAllowance: what an EVM token is approved to before Flash can sell it. Same address on every EVM chain Flash serves. */
 export const FLASH_ALLOWANCE = "0x5d00000873b6BF41539e6f5365B0Ff7d3c368f78";
-export const FLASH_ALLOWANCE_ARC = FLASH_ALLOWANCE;
-/** Base USDC, read from the chain. */
-export const BASE_USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
-/** Where every account's USDC lives: buys spend from here and sales pay out here. */
-export const HOME_CHAIN = "base" as const;
-export const HOME_USDC = BASE_USDC;
-export const HOME_USDC_DECIMALS = 6;
-/** Uniswap's Universal Router on Base, as the Trading API names it when quoting with router version 2.0. */
-export const UNISWAP_BASE = { universalRouter20: "0x6fF5693b99212Da76ad316178A184AB56D299b43" } as const;
-/** Aero's concentrated-liquidity contracts on Base, from dromos-labs/metadex-slipstream-public (deployment-addresses/cl-base.json). */
-export const AERO_BASE = {
-  clFactory: "0x9CB220581b91b0C83223012FE69688b92aD07a76",
-  swapRouter: "0x9Ee35Bf1bd69a03c6F0393582030fCe8Bb93D418",
-  metaquoter: "0x1dDfeC5058180C207F55BB77D95AcDd0d8227868",
-} as const;
 export const EVM_NATIVE_SENTINEL = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
-/** Where a thesis's position history and a wallet's reputation score live. Public, so they're kept here. */
-export const POSITION_LEDGER_ARC = "0xf64eed5e5706a29381123a6ec70b07947446070a";
-export const REPUTATION_REGISTRY_ARC = "0xae22ba7f5bcb367a179e21cf24d2ad10d917dc4e";
-/** The proof contracts now live on the home chain. The Arc ones above stay for the records already written there. */
-export const PROOF_CHAIN = "base" as const;
-export const THESIS_REGISTRY_BASE = "0x6ee6020dd5739b90fba29f518df5409b5801f0bd";
-export const POSITION_LEDGER_BASE = "0xbce0c97590ff096367d1de13f7b4d492b9700bb5";
-export const REPUTATION_REGISTRY_BASE = "0x835a22de76897cf9c35be601f76e606ccedb4f40";
+
+/** Circle's USDC mint on Solana (classic SPL Token program, 6 decimals). */
+export const SOLANA_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+/** Wrapped SOL. Swaps and price feeds name native SOL by this mint. */
+export const WSOL_MINT = "So11111111111111111111111111111111111111112";
+export const LAMPORTS_PER_SOL = 1_000_000_000n;
+
+/**
+ * Where every account's USDC lives: buys spend from here and sales pay out here, whatever chain the token is
+ * on. Same-chain Solana trades settle in one transaction; tokens on other chains go through Flash (or LI.FI)
+ * with Solana USDC on the other side.
+ */
+export const HOME_CHAIN = "solana" as const;
+export const HOME_USDC = SOLANA_USDC;
+export const HOME_USDC_DECIMALS = 6;
+/** Where proofs (thesis anchors, position history, reputation) are written: SPL Memo transactions on Solana. */
+export const PROOF_CHAIN = "solana" as const;
+/** Solana mainnet as Privy and WalletConnect name it. */
+export const SOLANA_CAIP2 = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
+
+/**
+ * Programs the app's Solana transactions touch, read off live mainnet transactions on 2026-12-09.
+ * The signer policy allows exactly these, so a new venue means a new entry here and a new policy.
+ */
+export const SOLANA_PROGRAMS = {
+  system: "11111111111111111111111111111111",
+  computeBudget: "ComputeBudget111111111111111111111111111111",
+  token: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+  token2022: "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+  associatedToken: "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
+  memo: "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr",
+  /** Jupiter's aggregator (Metis routes). */
+  jupiterV6: "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4",
+  /** JupiterZ, Jupiter's RFQ settlement: market makers fill and pay the network fee. */
+  jupiterZ: "61DFfeTKM7trxYcPQCM78bJ794ddZprZpAwAnLiwTpYH",
+  /** Jupiter Lend (Earn). */
+  jupiterLend: "jup3YeL8QhtSx1e253b2FDvsMNC87fDrgQZivbrndc9",
+  kaminoLend: "KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD",
+  kaminoFarms: "FarmsPZpWu9i7Kky8tPN37rs2TpmMrAZrC7S7vJa91Hr",
+  /** Pacifica's deposit program; trading itself is signed messages, not transactions. */
+  pacifica: "PCFA5iYgmqK6MqPhWNKg7Yv7auX7VZ4Cx7T1eJyrAMH",
+} as const;
+
 /**
  * Flash can't bridge some tokens directly, like Robinhood's stock tokens. These trade through a stablecoin
  * on their own chain that Flash can bridge. USDG is the one NVDA's main Uniswap pool pairs with.
  */
 export const TWO_STEP_CONNECTORS: Partial<Record<ChainKey, { address: string; symbol: string; name: string; decimals: number }>> = {
   robinhood: { address: "0x5fc5360d0400a0fd4f2af552add042d716f1d168", symbol: "USDG", name: "Global Dollar", decimals: 6 },
-};
-
-/** Uniswap deployments on Arc, from Uniswap's own deployment tables and sdk-core. */
-export const UNISWAP_ARC = {
-  universalRouter212: "0x8702463e73f74d0b6765aBceb314Ef07aCb92650",
-  v3Factory: "0xf0db7b58379503491d857db50ac9ece64c653918",
-  v3QuoterV2: "0x7dfd4f31be6814d2906bde155c3e1b146eac1468",
-  v3SwapRouter02: "0x53bf6b0684ec7ef91e1387da3d1a1769bc5a6f77",
-  v4PoolManager: "0x8366a39CC670B4001A1121B8F6A443A643e40951",
-  v4Quoter: "0x8Dc178eFB8111BB0973Dd9d722ebeFF267c98F94",
-} as const;
-
-/** The Universal Router each chain's swaps go through, and the version header that picks it. */
-export const UNISWAP_ROUTERS: Partial<Record<ChainKey, { router: string; version: string }>> = {
-  base: { router: UNISWAP_BASE.universalRouter20, version: "2.0" },
-  arc: { router: UNISWAP_ARC.universalRouter212, version: "2.1.2" },
 };
 
 export const CHAINS: Record<ChainKey, ChainInfo> = {
@@ -255,12 +259,12 @@ export const CHAINS: Record<ChainKey, ChainInfo> = {
     explorerTxPath: "/tx/",
     explorerTokenPath: "/token/",
     nativeSymbol: "SOL",
-    usdc: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    usdc: SOLANA_USDC,
     usdcDecimals: 6,
     privySponsored: true,
     gasTopupWei: null,
     defaultRpc: "https://api.mainnet-beta.solana.com",
-    accent: "#9B6DFF",
+    accent: "#FFB547",
   },
 };
 
@@ -282,8 +286,20 @@ export function chainByFlashSlug(slug: string): ChainInfo | undefined {
   return Object.values(CHAINS).find((c) => c.flashSlug === slug);
 }
 
+/** Home first, then the rest in their listed order: the order chain pickers and filters show. */
+export const CHAIN_DISPLAY_ORDER: ChainKey[] = [HOME_CHAIN, ...(Object.keys(CHAINS) as ChainKey[]).filter((k) => k !== HOME_CHAIN)];
+
+export function isHomeChain(chain: ChainKey): boolean {
+  return chain === HOME_CHAIN;
+}
+
 const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 const SOLANA_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+
+/** Base58 public key shape. It doesn't prove the key is on the curve, which only matters for wallets, not mints. */
+export function isSolanaAddress(value: string): boolean {
+  return SOLANA_ADDRESS.test(value);
+}
 
 export function isValidAddress(chain: ChainKey, address: string): boolean {
   return CHAINS[chain].type === "evm" ? EVM_ADDRESS.test(address) : SOLANA_ADDRESS.test(address);

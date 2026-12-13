@@ -5,7 +5,7 @@ import { D, type Numeric } from "./money";
 export type PositionAction = "add" | "trim" | "exit" | "moved";
 export type PositionStatus = "holding" | "trimmed" | "exited" | "moved";
 
-/** How each action is written in PositionLedger on Arc. */
+/** How each action is written in a position-history memo. */
 export const POSITION_ACTION_CODES: Record<PositionAction, number> = { add: 1, trim: 2, exit: 3, moved: 4 };
 
 export const HELD_BPS_FULL = 10_000;
@@ -70,7 +70,7 @@ export interface ThesisPositionEvent {
   at: string;
   /** Set once this change is recorded on-chain. */
   txHash: string | null;
-  /** Where it's recorded: Base now, Arc for older records. */
+  /** Where it's recorded. */
   chain: ChainKey;
 }
 

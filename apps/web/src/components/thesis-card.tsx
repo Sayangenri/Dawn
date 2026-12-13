@@ -13,7 +13,7 @@ import {
   positionTier,
   timeAgo,
   type ChainKey,
-  type ThesisView, CHAINS, HOME_CHAIN } from "@frontrun/core";
+  type ThesisView, CHAINS, HOME_CHAIN } from "@firstlight/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -100,7 +100,7 @@ export function PositionHistory({ thesis }: { thesis: ThesisView }) {
           </li>
         ))}
       </ol>
-      {!thesis.live.events.length && <p className="mt-2 text-xs text-faint">Nothing has changed since this was posted. Any sale will show here and on Base.</p>}
+      {!thesis.live.events.length && <p className="mt-2 text-xs text-faint">Nothing has changed since this was posted. Any sale will show here and on Solana.</p>}
     </section>
   );
 }

@@ -1,13 +1,13 @@
 "use client";
 
-import { formatUsd, PAPER_STARTING_BALANCE_USD } from "@frontrun/core";
+import { formatUsd, PAPER_STARTING_BALANCE_USD } from "@firstlight/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import QRCode from "qrcode";
 import { useEffect, useState } from "react";
 import { Button, CopyButton, EmptyState, PageTitle } from "@/components/ui";
 import { api, errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { evmAddressOf, useBalance, useConfig, useMe } from "@/lib/hooks";
+import { solanaAddressOf, useBalance, useConfig, useMe } from "@/lib/hooks";
 import { useToast } from "@/lib/toast";
 
 function AddressQr({ address }: { address: string }) {
@@ -17,7 +17,7 @@ function AddressQr({ address }: { address: string }) {
   }, [address]);
   if (!svg) return <div className="h-44 w-44 rounded-2xl bg-raised" />;
   // The SVG is generated locally from the wallet address, so there's no outside markup to escape.
-  return <div className="h-44 w-44 overflow-hidden rounded-2xl" role="img" aria-label="QR code for your Base address" dangerouslySetInnerHTML={{ __html: svg }} />;
+  return <div className="h-44 w-44 overflow-hidden rounded-2xl" role="img" aria-label="QR code for your Solana address" dangerouslySetInnerHTML={{ __html: svg }} />;
 }
 
 function Option({ title, body, children }: { title: string; body: string; children: React.ReactNode }) {
@@ -39,7 +39,8 @@ export default function DepositPage() {
   const balance = useBalance();
   const queryClient = useQueryClient();
   const { toast } = useToast();
-  const address = evmAddressOf(me.data);
+  // The balance is Solana USDC in the embedded Solana wallet, so that's the only address that can be funded.
+  const address = solanaAddressOf(me.data);
 
   const paper = useMutation({
     mutationFn: () => api.paperDeposit(),
@@ -80,12 +81,12 @@ export default function DepositPage() {
             <AddressQr address={address} />
             <p className="num mt-3 text-center text-xs break-all text-muted">{address}</p>
             <CopyButton text={address} label="Copy address" className="mt-2 px-3 py-1.5 text-sm" />
-            <p className="mt-3 max-w-xs text-center text-sm text-warn">Send only USDC, and only on the Base network. Funds sent on other networks may not arrive here.</p>
+            <p className="mt-3 max-w-xs text-center text-sm text-warn">Send only USDC, and only on the Solana network. Funds sent on other networks may not arrive here.</p>
             <p className="mt-1 text-center text-xs text-muted">We&apos;ll let you know as soon as it lands.</p>
           </section>
 
           <section className="mt-5 space-y-2 px-4">
-            <Option title="From another chain" body="Bridge USDC or any token to your Base address.">
+            <Option title="From another chain" body="Bridge USDC or any token from Base, Ethereum, Arbitrum and more to USDC at your Solana address.">
               <a
                 href={config.bridgeUrlTemplate.replace("{address}", address)}
                 target="_blank"
@@ -95,12 +96,7 @@ export default function DepositPage() {
                 Bridge
               </a>
             </Option>
-            <Option title="Buy with card" body="Buy USDC on Base with a card. Paste your address there.">
-              <a href="https://portal.arc.io/deposit/fiat" target="_blank" rel="noreferrer" className="shrink-0 rounded-xl bg-raised px-3 py-2 text-sm font-semibold">
-                Buy
-              </a>
-            </Option>
-            <Option title="From an exchange" body="Withdraw USDC to your address and pick the Base network.">
+            <Option title="From an exchange or wallet" body="Withdraw or send USDC to your address and pick the Solana network. Most exchanges and wallets also sell USDC for a card payment.">
               <CopyButton text={address} label="Copy" className="shrink-0 px-3 py-2 text-sm" />
             </Option>
           </section>

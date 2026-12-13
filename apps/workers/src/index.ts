@@ -6,7 +6,7 @@ import {
   checkBody,
   fromBaseUnits,
   type ChainKey,
-  type PriceTick, HOME_CHAIN, HOME_USDC_DECIMALS } from "@frontrun/core";
+  type PriceTick, HOME_CHAIN, HOME_USDC_DECIMALS } from "@firstlight/core";
 import {
   CHANNELS,
   DEX_BATCH_SIZE,
@@ -16,14 +16,12 @@ import {
   KEYS,
   activeTokenKeys,
   anchorPendingTheses,
-  backfillAgentBuilderCodes,
   anchorPositionEvents,
   homeUsdcBalances,
   checkWatchedOrders,
   pollTelegramTracker,
   pollXTracker,
   pruneTrackerPosts,
-  pollFlashOrders,
   closeDb,
   closeRedis,
   db,
@@ -36,6 +34,7 @@ import {
   pollActiveTrades,
   publish,
   publishReputation,
+  warnIfRelayerLow,
   reconcilePositions,
   redis,
   refreshBoosts,
@@ -53,13 +52,11 @@ import {
   schema,
   snapshotToTick,
   writeSnapshot,
-  openPerpMarkets,
   refreshPerpPrices,
   syncPerps,
   recordTick,
   watchLoanHealth,
-  moveAgentOrdersOffFlash,
-} from "@frontrun/server";
+} from "@firstlight/server";
 import { and, eq, gt, inArray, isNull } from "drizzle-orm";
 
 const INSTANCE = randomUUID();
@@ -230,12 +227,9 @@ async function main() {
   every("tracker-x", e.X_TRACKER_INTERVAL_SECONDS * 1000, () => pollXTracker());
   every("tracker-prune", 3_600_000, () => pruneTrackerPosts());
   every("orders-watch", 3_000, () => checkWatchedOrders(), { leaseMs: 2 * 60_000 });
-  every("orders-flash", 15_000, () => pollFlashOrders(), { leaseMs: 2 * 60_000 });
-  // Agent orders never rest on Flash, whose relayer fills them without the Builder Codes.
-  every("agent-orders-off-flash", 10 * 60_000, () => moveAgentOrdersOffFlash(), { leaseMs: 5 * 60_000 });
   every("buy-alerts", 5_000, () => sendBuyAlerts());
-  // Perps: featured prices stay warm for the market list, and positions follow the venue.
-  every("perp-prices", 5_000, async () => refreshPerpPrices(await openPerpMarkets()), { leaseMs: 30_000 });
+  // Perps: one Pacifica call refreshes every market's price, and positions follow the venue.
+  every("perp-prices", 5_000, () => refreshPerpPrices(), { leaseMs: 30_000 });
   every("perp-sync", 5_000, () => syncPerps(), { leaseMs: 60_000 });
   // Loans against stocks: a warning before a health factor gets near liquidation.
   every("loan-health", 5 * 60_000, () => watchLoanHealth(), { leaseMs: 5 * 60_000 });
@@ -243,7 +237,6 @@ async function main() {
   every("copy-trades", 3_000, () => runCopyTrades(), { leaseMs: 2 * 60_000 });
   // A long lease, since one agent thinking can take a minute or two, and only one runs at a time.
   every("agent-runs", 5_000, () => runAgents(), { leaseMs: 10 * 60_000 });
-  every("agent-builder-codes", 10 * 60_000, () => backfillAgentBuilderCodes());
   every("reconcile", 5 * 60_000, () => reconcilePositions(), { leaseMs: 10 * 60_000 });
   every("thesis-resolve", 60_000, async () => {
     await resolveClosedTheses();
@@ -254,7 +247,8 @@ async function main() {
   every("thesis-lows", 60_000, () => trackThesisLows());
   every("thesis-rank", 5 * 60_000, refreshRankScores);
   every("moderation", 60_000, moderate);
-  // A long lease, since a batch waits on several receipts. These run in turn because they share the relayer's nonce.
+  // A long lease, since a batch waits for each memo to land. These run in turn so two jobs never race the relayer's
+  // SOL, and each memo is checked for on-chain before it's written, so a retry never writes it twice.
   every(
     "thesis-anchor",
     15_000,
@@ -265,6 +259,7 @@ async function main() {
     },
     { leaseMs: 5 * 60_000 },
   );
+  every("relayer-balance", 30 * 60_000, () => warnIfRelayerLow());
 
   const shutdown = async () => {
     stopping.value = true;

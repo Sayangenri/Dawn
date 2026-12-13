@@ -1,6 +1,6 @@
 "use client";
 
-import type { PublicConfig } from "@frontrun/core";
+import type { PublicConfig } from "@firstlight/core";
 import { useQuery } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useState } from "react";
 import { api } from "./api";

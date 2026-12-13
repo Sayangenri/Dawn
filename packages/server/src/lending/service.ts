@@ -1,62 +1,76 @@
 import { randomUUID } from "node:crypto";
 import {
-  AAVE_BASE,
-  AAVE_USDC_ID,
-  BASE_USDC,
   D,
-  HOME_CHAIN,
+  Decimal,
+  JUPITER_LEND,
+  KAMINO,
+  LENDING_MARKETS,
   LENDING_MIN_HEALTH,
-  MORPHO_BASE,
-  MORPHO_USDC_VAULTS,
-  STOCK_MARKETS,
-  STOCK_TOKENS,
+  LENDING_USDC_MINT,
+  SOLANA_PROGRAMS,
+  collateralStocks,
+  fromKaminoSf,
   lendingHealthFactor,
-  lendingLiquidationPrice,
+  lendingMarketDef,
   lendingMaxBorrow,
   lendingMaxCollateralOut,
   stockToken,
   type LendingAction,
   type LendingActionInput,
   type LendingActionView,
+  type LendingMarketDef,
   type LendingMarketView,
   type LendingPositionView,
   type LendingSummaryView,
-} from "@frontrun/core";
+  type LendingVenue,
+  type StockToken,
+} from "@firstlight/core";
 import { and, desc, eq } from "drizzle-orm";
-import { encodeFunctionData, erc20Abi, maxUint256, parseUnits, type Hex } from "viem";
 import { db, schema } from "../db/client";
-import { notify } from "../notifications";
 import { AppError, badRequest, conflict } from "../errors";
+import { HttpError, fetchJson } from "../http";
 import { logger } from "../logger";
-import { encodeApprove, erc20Allowance, evmClient } from "../onchain";
+import { notify } from "../notifications";
 import { redis } from "../redis";
+import { associatedTokenAddress, assertProgramsAllowed, decodeTransaction, feePayerOf, getAccounts, requiredSigners, simulateTransaction, simulationReason, tokenAccountAmount, tokenBalanceRaw } from "../solana";
+import { ensureSolForTransaction } from "../trading/solana-gas";
 import { isPaperMode, signerStatus } from "../trading/service";
-import { loadSigningWallets, performServerStep, serverSigningConfigured, type SigningWallets } from "../trading/signer";
-import {
-  AAVE_POOL_ABI,
-  MORPHO_ABI,
-  VAULT_ABI,
-  lendingMarket,
-  lendingMarkets,
-  marketParamsFor,
-  oraclePriceUsd,
-  readMarketState,
-  readOraclePrice,
-  sharesToAssetsDown,
-  sharesToAssetsUp,
-  stockMarketDef,
-} from "./markets";
+import { loadSigningWallets, performServerStep, solanaSigningConfigured, type SigningWallets } from "../trading/signer";
+import { kaminoReserve, lendingMarkets, reservePriceUsd } from "./markets";
+
+/**
+ * Lending on Solana: USDC earns in Kamino or Jupiter Lend, and USDC is borrowed against xStocks in Kamino's xStocks
+ * market. The venues build each transaction (Kamino's transaction API, Jupiter Lend's API); before the wallet signs,
+ * the app decodes it, checks it only calls the lending programs, and simulates it to confirm the money moves the
+ * way the request says, so a venue's API can never redirect funds.
+ */
 
 type Row = typeof schema.lendingActions.$inferSelect;
+const USDC_DECIMALS = 6;
 
-const fromUnits = (raw: bigint, decimals: number) => D(raw.toString()).div(D(10).pow(decimals));
-const usdc = (raw: bigint) => fromUnits(raw, 6);
+/** Programs a lending transaction may call at the top level. */
+const LENDING_PROGRAMS = [
+  SOLANA_PROGRAMS.computeBudget,
+  SOLANA_PROGRAMS.system,
+  SOLANA_PROGRAMS.associatedToken,
+  SOLANA_PROGRAMS.token,
+  SOLANA_PROGRAMS.token2022,
+  SOLANA_PROGRAMS.kaminoLend,
+  SOLANA_PROGRAMS.kaminoFarms,
+  SOLANA_PROGRAMS.jupiterLend,
+] as const;
+
+const VENUE_ACTIONS: Record<LendingVenue, readonly LendingAction[]> = {
+  kamino_earn: ["supply", "withdraw"],
+  jupiter_earn: ["supply", "withdraw"],
+  kamino_borrow: ["supply_collateral", "withdraw_collateral", "borrow", "repay"],
+};
 
 function toView(row: Row): LendingActionView {
   return {
     id: row.id,
     action: row.action,
-    venue: row.venue,
+    venue: row.venue as LendingVenue,
     marketId: row.marketId,
     marketName: row.marketName,
     asset: row.asset,
@@ -74,107 +88,325 @@ export async function listLendingActions(userId: string, limit = 50): Promise<Le
   return rows.map(toView);
 }
 
-/** Raw on-chain balances for one wallet across every lending market. */
-interface RawPosition {
-  market: LendingMarketView;
-  supplied: bigint;
-  supplyShares: bigint;
-  borrowed: bigint;
-  borrowShares: bigint;
-  collateral: bigint;
-  priceRaw: bigint | null;
-}
+// ---- Reading positions ----
 
-async function readPositions(address: string): Promise<{ raw: RawPosition[]; walletUsdc: bigint; stocks: bigint[] }> {
-  const client = evmClient(HOME_CHAIN);
-  const owner = address as Hex;
-  const markets = await lendingMarkets();
-  const byId = new Map(markets.map((m) => [m.id.toLowerCase(), m]));
-  const [aUsdc, walletUsdc, vaultShares, morpho, states, prices, stocks] = await Promise.all([
-    client.readContract({ address: AAVE_BASE.aUsdc as Hex, abi: erc20Abi, functionName: "balanceOf", args: [owner] }),
-    client.readContract({ address: BASE_USDC as Hex, abi: erc20Abi, functionName: "balanceOf", args: [owner] }),
-    Promise.all(MORPHO_USDC_VAULTS.map((v) => client.readContract({ address: v.address as Hex, abi: VAULT_ABI, functionName: "balanceOf", args: [owner] }))),
-    Promise.all(STOCK_MARKETS.map((m) => client.readContract({ address: MORPHO_BASE.blue as Hex, abi: MORPHO_ABI, functionName: "position", args: [m.id as Hex, owner] }))),
-    Promise.all(STOCK_MARKETS.map((m) => readMarketState(m.id))),
-    Promise.all(STOCK_MARKETS.map((m) => readOraclePrice(m).catch(() => null))),
-    Promise.all(STOCK_TOKENS.map((t) => client.readContract({ address: t.address as Hex, abi: erc20Abi, functionName: "balanceOf", args: [owner] }))),
-  ]);
-  const vaultAssets = await Promise.all(
-    MORPHO_USDC_VAULTS.map((v, i) => (vaultShares[i]! > 0n ? client.readContract({ address: v.address as Hex, abi: VAULT_ABI, functionName: "convertToAssets", args: [vaultShares[i]!] }) : Promise.resolve(0n))),
-  );
-  const raw: RawPosition[] = [];
-  const aave = byId.get(AAVE_USDC_ID);
-  if (aave && aUsdc > 0n) raw.push({ market: aave, supplied: aUsdc, supplyShares: 0n, borrowed: 0n, borrowShares: 0n, collateral: 0n, priceRaw: null });
-  MORPHO_USDC_VAULTS.forEach((v, i) => {
-    const m = byId.get(v.address.toLowerCase());
-    if (m && vaultShares[i]! > 0n) raw.push({ market: m, supplied: vaultAssets[i]!, supplyShares: vaultShares[i]!, borrowed: 0n, borrowShares: 0n, collateral: 0n, priceRaw: null });
-  });
-  STOCK_MARKETS.forEach((def, i) => {
-    const m = byId.get(def.id.toLowerCase());
-    const [supplyShares, borrowShares, collateral] = morpho[i]!;
-    const s = states[i]!;
-    if (!m || (supplyShares === 0n && borrowShares === 0n && collateral === 0n)) return;
-    raw.push({
-      market: m,
-      supplied: sharesToAssetsDown(supplyShares, s.totalSupplyAssets, s.totalSupplyShares),
-      supplyShares,
-      borrowed: sharesToAssetsUp(borrowShares, s.totalBorrowAssets, s.totalBorrowShares),
-      borrowShares,
-      collateral,
-      priceRaw: prices[i] ?? null,
-    });
-  });
-  return { raw, walletUsdc, stocks };
-}
-
-function positionView(p: RawPosition): LendingPositionView {
-  const token = p.market.collateral;
-  const borrowed = Number(usdc(p.borrowed).toFixed());
-  let collateralQty = 0;
-  let collateralUsd: number | null = null;
-  let price: number | null = null;
-  if (token) {
-    collateralQty = Number(fromUnits(p.collateral, token.decimals).toFixed());
-    price = p.priceRaw === null ? null : oraclePriceUsd(p.priceRaw, token.decimals);
-    collateralUsd = price === null ? null : collateralQty * price;
-  }
-  const lltv = p.market.lltv ?? 0;
-  return {
-    market: p.market,
-    suppliedUsd: usdc(p.supplied).toFixed(2),
-    collateralQty: token ? fromUnits(p.collateral, token.decimals).toFixed() : "0",
-    collateralUsd: collateralUsd === null ? null : collateralUsd.toFixed(2),
-    borrowedUsd: usdc(p.borrowed).toFixed(2),
-    maxBorrowUsd: token && collateralUsd !== null ? lendingMaxBorrow(collateralUsd, borrowed, lltv).toFixed(2) : null,
-    maxWithdrawCollateral: token && price !== null ? lendingMaxCollateralOut(collateralQty, price, borrowed, lltv).toFixed(8) : null,
-    healthFactor: token && collateralUsd !== null ? lendingHealthFactor(collateralUsd, borrowed, lltv) : null,
-    liquidationPrice: token ? lendingLiquidationPrice(collateralQty, borrowed, lltv) : null,
+interface KaminoObligation {
+  obligationAddress: string;
+  obligationTag?: number;
+  state: {
+    deposits: Array<{ depositReserve: string; depositedAmount: string; marketValueSf: string }>;
+    borrows: Array<{ borrowReserve: string; borrowedAmountSf: string; marketValueSf: string }>;
+  };
+  refreshedStats: {
+    borrowLimit: string;
+    borrowLiquidationLimit: string;
+    userTotalBorrow: string;
+    userTotalBorrowBorrowFactorAdjusted: string;
+    userTotalDeposit: string;
+    loanToValue: string;
   };
 }
 
-export async function lendingSummaryFor(address: string): Promise<LendingSummaryView> {
-  const { raw, walletUsdc, stocks } = await readPositions(address);
-  const positions = raw.map(positionView);
-  const markets = await lendingMarkets();
-  const priceOf = (ticker: string) => markets.find((m) => m.collateral?.ticker === ticker)?.collateral?.priceUsd ?? null;
-  const sum = (f: (p: LendingPositionView) => string | null) => positions.reduce((a, p) => a.add(f(p) ?? "0"), D(0)).toFixed(2);
+const EMPTY = "11111111111111111111111111111111";
+
+/** The wallet's plain (vanilla) obligation in a market, the one Kamino's transaction API uses. Null if none yet. */
+async function obligationOf(market: string, wallet: string): Promise<KaminoObligation | null> {
+  try {
+    const rows = await fetchJson<KaminoObligation[] | null>(`${KAMINO.api}/kamino-market/${market}/users/${wallet}/obligations?env=mainnet-beta`, { timeoutMs: 8_000, retries: 1 });
+    if (!rows?.length) return null;
+    return rows.find((o) => (o.obligationTag ?? 0) === 0) ?? rows[0]!;
+  } catch (err) {
+    if (err instanceof HttpError && err.status === 404) return null;
+    throw err;
+  }
+}
+
+/** USD value of a deposit or debt in one reserve, from the obligation's own marks. */
+function depositUsd(o: KaminoObligation | null, reserve: string): number {
+  const d = o?.state.deposits.find((x) => x.depositReserve === reserve && x.depositReserve !== EMPTY);
+  return d ? fromKaminoSf(d.marketValueSf) : 0;
+}
+function borrowUsd(o: KaminoObligation | null, reserve: string): number {
+  const b = o?.state.borrows.find((x) => x.borrowReserve === reserve && x.borrowReserve !== EMPTY);
+  return b ? fromKaminoSf(b.marketValueSf) : 0;
+}
+
+interface ObligationTotals {
+  borrowLimitUsd: number;
+  liquidationLimitUsd: number;
+  borrowedUsd: number;
+  ltv: number | null;
+}
+
+function totalsOf(o: KaminoObligation | null): ObligationTotals {
+  if (!o) return { borrowLimitUsd: 0, liquidationLimitUsd: 0, borrowedUsd: 0, ltv: null };
+  const s = o.refreshedStats;
+  return {
+    borrowLimitUsd: Number(s.borrowLimit) || 0,
+    liquidationLimitUsd: Number(s.borrowLiquidationLimit) || 0,
+    // Kamino measures limits against the borrow-factor-adjusted debt, which is never below the plain debt.
+    borrowedUsd: Math.max(Number(s.userTotalBorrowBorrowFactorAdjusted) || 0, Number(s.userTotalBorrow) || 0),
+    ltv: Number.isFinite(Number(s.loanToValue)) ? Number(s.loanToValue) : null,
+  };
+}
+
+interface WalletState {
+  wallet: string;
+  markets: LendingMarketView[];
+  obligations: Map<string, KaminoObligation | null>;
+  jupiter: { shares: bigint; assets: bigint } | null;
+  walletUsdc: bigint;
+  stockBalances: Map<string, bigint>;
+}
+
+async function walletState(wallet: string): Promise<WalletState> {
+  const kaminoMarkets = [...new Set(LENDING_MARKETS.filter((m) => m.market).map((m) => m.market!))];
+  const [markets, obligations, jupiter, usdcBal, stocks] = await Promise.all([
+    lendingMarkets(),
+    Promise.all(kaminoMarkets.map(async (m) => [m, await obligationOf(m, wallet)] as const)),
+    fetchJson<Array<{ token: { address: string }; shares: string; underlyingAssets: string }>>(`${JUPITER_LEND.api}/earn/positions?users=${wallet}`, { timeoutMs: 8_000, retries: 1 })
+      .then((rows) => {
+        const r = rows.find((x) => x.token.address === JUPITER_LEND.usdcVault);
+        return r ? { shares: BigInt(r.shares || "0"), assets: BigInt(r.underlyingAssets || "0") } : { shares: 0n, assets: 0n };
+      })
+      .catch((err) => {
+        logger.warn({ err: err instanceof Error ? err.message.slice(0, 200) : err }, "jupiter lend positions unavailable");
+        return null;
+      }),
+    tokenBalanceRaw(wallet, LENDING_USDC_MINT),
+    Promise.all(collateralStocks().map(async (s) => [s.address, (await tokenBalanceRaw(wallet, s.address).catch(() => ({ raw: 0n }))).raw] as const)),
+  ]);
+  return { wallet, markets, obligations: new Map(obligations), jupiter, walletUsdc: usdcBal.raw, stockBalances: new Map(stocks) };
+}
+
+function positionsOf(st: WalletState): LendingPositionView[] {
+  const out: LendingPositionView[] = [];
+  for (const market of st.markets) {
+    const def = lendingMarketDef(market.id)!;
+    const blank = { suppliedUsd: "0", collateral: [], collateralUsd: "0", borrowedUsd: "0", maxBorrowUsd: null, ltv: null, healthFactor: null };
+    if (def.venue === "jupiter_earn") {
+      const assets = st.jupiter?.assets ?? 0n;
+      if (assets > 0n) out.push({ market, ...blank, suppliedUsd: D(assets.toString()).div(1e6).toFixed(6) });
+      continue;
+    }
+    const o = st.obligations.get(def.market!) ?? null;
+    if (def.venue === "kamino_earn") {
+      const supplied = depositUsd(o, def.usdcReserve);
+      if (supplied > 0) out.push({ market, ...blank, suppliedUsd: supplied.toFixed(6) });
+      continue;
+    }
+    // The borrow position: every stock posted in the xStocks obligation, and its USDC debt.
+    const collateral = (market.collateral ?? []).flatMap((c) => {
+      const usd = depositUsd(o, c.reserve);
+      if (usd <= 0) return [];
+      return [{ ticker: c.ticker, symbol: c.symbol, qty: c.priceUsd ? (usd / c.priceUsd).toFixed(8) : "0", usd: usd.toFixed(2) }];
+    });
+    const collateralUsd = collateral.reduce((s, c) => s + Number(c.usd), 0);
+    const borrowed = borrowUsd(o, def.usdcReserve);
+    if (collateralUsd <= 0 && borrowed <= 0) continue;
+    const t = totalsOf(o);
+    out.push({
+      market,
+      suppliedUsd: "0",
+      collateral,
+      collateralUsd: collateralUsd.toFixed(2),
+      borrowedUsd: borrowed.toFixed(6),
+      maxBorrowUsd: lendingMaxBorrow(t.borrowLimitUsd, t.liquidationLimitUsd, t.borrowedUsd).toFixed(2),
+      ltv: t.ltv,
+      healthFactor: lendingHealthFactor(t.liquidationLimitUsd, t.borrowedUsd),
+    });
+  }
+  return out;
+}
+
+export async function lendingSummaryFor(wallet: string): Promise<LendingSummaryView> {
+  const st = await walletState(wallet);
+  const positions = positionsOf(st);
+  const borrowMarket = st.markets.find((m) => m.venue === "kamino_borrow");
+  const stocks = collateralStocks().flatMap((s) => {
+    const raw = st.stockBalances.get(s.address) ?? 0n;
+    if (raw <= 0n) return [];
+    const qty = D(raw.toString()).div(D(10).pow(s.decimals));
+    const price = borrowMarket?.collateral?.find((c) => c.address === s.address)?.priceUsd ?? null;
+    return [{ ticker: s.ticker, symbol: s.symbol, qty: qty.toFixed(), usd: price ? qty.mul(price).toFixed(2) : null }];
+  });
+  const sum = (f: (p: LendingPositionView) => string) => positions.reduce((s, p) => s.add(f(p)), D(0)).toFixed(2);
   return {
     positions,
     totalSuppliedUsd: sum((p) => p.suppliedUsd),
     totalBorrowedUsd: sum((p) => p.borrowedUsd),
     totalCollateralUsd: sum((p) => p.collateralUsd),
-    walletUsdc: usdc(walletUsdc).toFixed(2),
-    stocks: STOCK_TOKENS.map((t, i) => {
-      const qty = fromUnits(stocks[i]!, t.decimals);
-      const price = priceOf(t.ticker);
-      return { ticker: t.ticker, symbol: t.symbol, qty: qty.toFixed(), usd: price === null ? null : qty.mul(price).toFixed(2) };
-    }).filter((s) => D(s.qty).gt(0)),
+    walletUsdc: D(st.walletUsdc.toString()).div(1e6).toFixed(6),
+    stocks,
   };
 }
 
 export async function lendingSummary(userId: string): Promise<LendingSummaryView> {
   const wallets = await loadSigningWallets(userId);
-  return lendingSummaryFor(wallets.evmAddress);
+  if (!wallets.solanaAddress) throw conflict("wallet_not_ready", "Your Solana wallet isn't ready yet.");
+  return lendingSummaryFor(wallets.solanaAddress);
+}
+
+// ---- Planning a move ----
+
+interface Plan {
+  def: LendingMarketDef;
+  venue: LendingVenue;
+  marketName: string;
+  asset: string;
+  /** Human amount, as recorded. */
+  amount: string;
+  /** Builds the venue's transaction; called right before signing so its blockhash is fresh. */
+  build: () => Promise<string>;
+  /** The token account whose balance must move, and how far: at most `raw` out, or at least `raw` in. */
+  watch: { mint: string; tokenProgram: string; direction: "out" | "in"; raw: bigint };
+  label: string;
+}
+
+const floorTo = (v: Decimal.Value, dp: number) => D(v).toDecimalPlaces(dp, Decimal.ROUND_DOWN);
+const toRaw = (v: Decimal, dp: number) => BigInt(v.mul(D(10).pow(dp)).toFixed(0, Decimal.ROUND_DOWN));
+
+function stockFor(asset: string | undefined): StockToken {
+  const s = asset ? (stockToken(asset) ?? collateralStocks().find((t) => t.ticker.toUpperCase() === asset.toUpperCase() || t.symbol.toUpperCase() === asset.toUpperCase())) : undefined;
+  if (!s || !s.kaminoReserve) throw badRequest("unknown_asset", "That stock can't be posted as collateral here.");
+  return s;
+}
+
+async function ktx(action: "deposit" | "withdraw" | "borrow" | "repay", body: { wallet: string; market: string; reserve: string; amount: string }): Promise<string> {
+  const res = await fetchJson<{ transaction?: string }>(`${KAMINO.api}/ktx/klend/${action}`, { method: "POST", body, timeoutMs: 15_000 });
+  if (!res.transaction) throw new Error("Kamino returned no transaction.");
+  return res.transaction;
+}
+
+async function jupiterLendTx(path: "deposit" | "withdraw" | "redeem", body: Record<string, string>): Promise<string> {
+  const res = await fetchJson<{ transaction?: string }>(`${JUPITER_LEND.api}/earn/${path}`, { method: "POST", body, timeoutMs: 15_000 });
+  if (!res.transaction) throw new Error("Jupiter Lend returned no transaction.");
+  return res.transaction;
+}
+
+async function planAction(wallet: string, input: LendingActionInput): Promise<Plan> {
+  const def = lendingMarketDef(input.marketId);
+  if (!def) throw badRequest("unknown_market", "That lending market isn't offered here.");
+  if (!VENUE_ACTIONS[def.venue].includes(input.action)) throw badRequest("unsupported", `${def.name} doesn't do that. ${def.venue === "kamino_borrow" ? "Post stocks, borrow and repay here." : "Lend and withdraw USDC here."}`);
+  const st = await walletState(wallet);
+  const market = st.markets.find((m) => m.id === def.id)!;
+  const walletUsdc = D(st.walletUsdc.toString()).div(1e6);
+  const usdcWatch = (direction: "in" | "out", amount: Decimal) => ({ mint: LENDING_USDC_MINT, tokenProgram: SOLANA_PROGRAMS.token, direction, raw: toRaw(amount, USDC_DECIMALS) });
+  const requested = input.amount ? D(input.amount) : D(0);
+
+  if (def.venue === "jupiter_earn") {
+    if (input.action === "supply") {
+      const amount = floorTo(input.max ? walletUsdc : requested, USDC_DECIMALS);
+      if (amount.lte(0)) throw badRequest("amount_too_small", "There's no USDC in your wallet to lend.");
+      if (amount.gt(walletUsdc)) throw conflict("insufficient_balance", `You have $${walletUsdc.toFixed(2)} USDC.`);
+      return { def, venue: def.venue, marketName: def.name, asset: "USDC", amount: amount.toFixed(), label: "Lend USDC", watch: usdcWatch("out", amount), build: () => jupiterLendTx("deposit", { asset: LENDING_USDC_MINT, signer: wallet, amount: toRaw(amount, USDC_DECIMALS).toString() }) };
+    }
+    if (!st.jupiter) throw new AppError(503, "venue_unavailable", "Jupiter Lend isn't answering right now. Try again shortly.");
+    const heldUsd = D(st.jupiter.assets.toString()).div(1e6);
+    if (input.max) {
+      if (st.jupiter.shares <= 0n) throw badRequest("nothing_supplied", "You have nothing in Jupiter Lend.");
+      // Redeeming every share leaves no dust behind, unlike withdrawing a USDC amount that keeps growing.
+      const shares = st.jupiter.shares.toString();
+      return { def, venue: def.venue, marketName: def.name, asset: "USDC", amount: heldUsd.toFixed(6), label: "Withdraw USDC", watch: usdcWatch("in", heldUsd.mul(0.995)), build: () => jupiterLendTx("redeem", { asset: LENDING_USDC_MINT, signer: wallet, shares }) };
+    }
+    const amount = floorTo(requested, USDC_DECIMALS);
+    if (amount.lte(0)) throw badRequest("amount_too_small", "Enter an amount.");
+    if (amount.gt(heldUsd)) throw conflict("insufficient_balance", `You have $${heldUsd.toFixed(2)} in Jupiter Lend.`);
+    return { def, venue: def.venue, marketName: def.name, asset: "USDC", amount: amount.toFixed(), label: "Withdraw USDC", watch: usdcWatch("in", amount.mul(0.999)), build: () => jupiterLendTx("withdraw", { asset: LENDING_USDC_MINT, signer: wallet, amount: toRaw(amount, USDC_DECIMALS).toString() }) };
+  }
+
+  const o = st.obligations.get(def.market!) ?? null;
+  const t = totalsOf(o);
+  const usdcPrice = reservePriceUsd(await kaminoReserve(def.market!, def.usdcReserve).catch(() => undefined)) ?? 1;
+  const kamino = (action: Parameters<typeof ktx>[0], reserve: string, amount: Decimal, dp: number) => () => ktx(action, { wallet, market: def.market!, reserve, amount: amount.toFixed(dp, Decimal.ROUND_DOWN) });
+
+  switch (input.action) {
+    case "supply": {
+      const amount = floorTo(input.max ? walletUsdc : requested, USDC_DECIMALS);
+      if (amount.lte(0)) throw badRequest("amount_too_small", "There's no USDC in your wallet to lend.");
+      if (amount.gt(walletUsdc)) throw conflict("insufficient_balance", `You have $${walletUsdc.toFixed(2)} USDC.`);
+      return { def, venue: def.venue, marketName: def.name, asset: "USDC", amount: amount.toFixed(), label: "Lend USDC", watch: usdcWatch("out", amount), build: kamino("deposit", def.usdcReserve, amount, USDC_DECIMALS) };
+    }
+    case "withdraw": {
+      const suppliedQty = D(depositUsd(o, def.usdcReserve)).div(usdcPrice);
+      // Interest accrues every slot, so the full balance is read a hair low to never ask for more than is there.
+      const amount = floorTo(input.max ? suppliedQty.mul(0.99999) : requested, USDC_DECIMALS);
+      if (amount.lte(0)) throw badRequest("nothing_supplied", `You have nothing lent in ${def.name}.`);
+      if (amount.gt(suppliedQty)) throw conflict("insufficient_balance", `You have $${suppliedQty.toFixed(2)} in ${def.name}.`);
+      if (market.liquidityUsd !== null && amount.gt(market.liquidityUsd)) throw conflict("no_liquidity", `${def.name} only has $${market.liquidityUsd.toFixed(0)} free to withdraw right now.`);
+      // USDC lent in the xStocks market also backs any loan there; taking it out can't push the loan past the app's limit.
+      if (t.borrowedUsd > 0 && (t.liquidationLimitUsd - amount.toNumber()) / t.borrowedUsd < LENDING_MIN_HEALTH) {
+        throw conflict("unsafe", "That USDC is also backing your loan in this market. Repay some first.");
+      }
+      return { def, venue: def.venue, marketName: def.name, asset: "USDC", amount: amount.toFixed(), label: "Withdraw USDC", watch: usdcWatch("in", amount.mul(0.999)), build: kamino("withdraw", def.usdcReserve, amount, USDC_DECIMALS) };
+    }
+    case "supply_collateral": {
+      const stock = stockFor(input.asset);
+      const option = market.collateral?.find((c) => c.address === stock.address);
+      if (!option) throw conflict("unavailable", `${stock.symbol} can't be posted right now: Kamino's terms for it aren't available.`);
+      const heldRaw = st.stockBalances.get(stock.address) ?? 0n;
+      const held = D(heldRaw.toString()).div(D(10).pow(stock.decimals));
+      const amount = floorTo(input.max ? held : requested, stock.decimals);
+      if (amount.lte(0)) throw badRequest("amount_too_small", `There's no ${stock.symbol} in your wallet.`);
+      if (amount.gt(held)) throw conflict("insufficient_balance", `You have ${held.toFixed()} ${stock.symbol}.`);
+      return { def, venue: def.venue, marketName: def.name, asset: stock.symbol, amount: amount.toFixed(), label: `Post ${stock.symbol}`, watch: { mint: stock.address, tokenProgram: SOLANA_PROGRAMS.token2022, direction: "out", raw: toRaw(amount, stock.decimals) }, build: kamino("deposit", stock.kaminoReserve!, amount, stock.decimals) };
+    }
+    case "withdraw_collateral": {
+      const stock = stockFor(input.asset);
+      const option = market.collateral?.find((c) => c.address === stock.address);
+      const postedUsd = depositUsd(o, stock.kaminoReserve!);
+      if (!option?.priceUsd || postedUsd <= 0) throw badRequest("nothing_posted", `You have no ${stock.symbol} posted.`);
+      const posted = postedUsd / option.priceUsd;
+      const room = lendingMaxCollateralOut(posted, option.priceUsd, option.maxLtv, option.liquidationLtv, t);
+      const amount = floorTo(input.max ? room * (t.borrowedUsd > 0 ? 0.995 : 0.99999) : requested, stock.decimals);
+      if (amount.lte(0)) throw conflict("unsafe", "None of it can come out while the loan is this size. Repay some first.");
+      if (amount.gt(room)) throw conflict("unsafe", `At most ${room.toFixed(4)} ${stock.symbol} can come out while keeping the loan safe.`);
+      return { def, venue: def.venue, marketName: def.name, asset: stock.symbol, amount: amount.toFixed(), label: `Take back ${stock.symbol}`, watch: { mint: stock.address, tokenProgram: SOLANA_PROGRAMS.token2022, direction: "in", raw: toRaw(amount.mul(0.999), stock.decimals) }, build: kamino("withdraw", stock.kaminoReserve!, amount, stock.decimals) };
+    }
+    case "borrow": {
+      const room = lendingMaxBorrow(t.borrowLimitUsd, t.liquidationLimitUsd, t.borrowedUsd) / usdcPrice;
+      const amount = floorTo(input.max ? room * 0.995 : requested, USDC_DECIMALS);
+      if (amount.lte(0)) throw conflict("unsafe", "Post some stock as collateral first.");
+      if (amount.gt(room)) throw conflict("unsafe", `You can borrow up to $${room.toFixed(2)} while keeping a safe margin.`);
+      if (market.liquidityUsd !== null && amount.gt(market.liquidityUsd)) throw conflict("no_liquidity", `${def.name} only has $${market.liquidityUsd.toFixed(0)} free to borrow right now.`);
+      return { def, venue: def.venue, marketName: def.name, asset: "USDC", amount: amount.toFixed(), label: "Borrow USDC", watch: usdcWatch("in", amount.mul(0.999)), build: kamino("borrow", def.usdcReserve, amount, USDC_DECIMALS) };
+    }
+    case "repay": {
+      const debt = D(borrowUsd(o, def.usdcReserve)).div(usdcPrice);
+      if (debt.lte(0)) throw badRequest("no_debt", "There's no loan to repay.");
+      // Repaying everything asks for a little more than the debt read a moment ago; Kamino only takes what's owed.
+      const want = input.max ? debt.mul(1.001).add(0.01) : requested;
+      const amount = floorTo(Decimal.min(want, walletUsdc), USDC_DECIMALS);
+      if (amount.lte(0)) throw conflict("insufficient_balance", "There's no USDC in your wallet to repay with.");
+      if (!input.max && amount.lt(floorTo(want, USDC_DECIMALS))) throw conflict("insufficient_balance", `You have $${walletUsdc.toFixed(2)} USDC.`);
+      return { def, venue: def.venue, marketName: def.name, asset: "USDC", amount: Decimal.min(amount, debt).toFixed(6), label: "Repay USDC", watch: usdcWatch("out", amount), build: kamino("repay", def.usdcReserve, amount, USDC_DECIMALS) };
+    }
+  }
+  throw badRequest("unsupported", "That isn't a lending move.");
+}
+
+/**
+ * Checks a venue-built transaction before the wallet signs it: only the wallet signs and pays, only lending programs
+ * are called, and a simulation moves the token the right way by the right amount. Tops the wallet up with SOL first
+ * if the network fee or account rent would otherwise make it fail.
+ */
+async function checkTransaction(userId: string, wallet: string, base64: string, plan: Plan): Promise<void> {
+  const tx = decodeTransaction(base64);
+  if (feePayerOf(tx) !== wallet) throw new Error("Refusing to sign: the lending transaction is paid for by another account.");
+  const signers = requiredSigners(tx);
+  if (signers.length !== 1 || signers[0] !== wallet) throw new Error("Refusing to sign: the lending transaction needs other signers.");
+  assertProgramsAllowed(tx, LENDING_PROGRAMS, "lending");
+  await ensureSolForTransaction({ userId, address: wallet, transactionBase64: base64, purpose: `lending:${plan.label}` });
+  const account = await associatedTokenAddress(wallet, plan.watch.mint, plan.watch.tokenProgram);
+  const [before] = await getAccounts([account]);
+  const sim = await simulateTransaction(base64, [account]);
+  if (sim.err) throw new AppError(422, "would_fail", `This wouldn't go through: ${simulationReason(sim)}`);
+  const delta = tokenAccountAmount(sim.after[0]) - tokenAccountAmount(before);
+  const ok = plan.watch.direction === "out" ? delta < 0n && -delta <= plan.watch.raw : delta >= plan.watch.raw;
+  if (!ok) {
+    logger.error({ userId, label: plan.label, delta: String(delta), expected: String(plan.watch.raw), direction: plan.watch.direction }, "ALERT: a lending transaction didn't move funds as requested");
+    throw new Error("Refusing to sign: the lending transaction doesn't move your funds the way the request says.");
+  }
 }
 
 async function withLock<T>(userId: string, fn: () => Promise<T>): Promise<T> {
@@ -189,175 +421,16 @@ async function withLock<T>(userId: string, fn: () => Promise<T>): Promise<T> {
 
 function friendlyError(err: unknown): string {
   if (err instanceof AppError) return err.message;
+  if (err instanceof HttpError) return err.status === 429 ? "The lending venue is busy. Try again in a moment." : "The lending venue couldn't build this move right now.";
   const message = err instanceof Error ? err.message : String(err);
   if (/policy_violation/.test(message)) {
     logger.error({ err: message.slice(0, 200) }, "ALERT: the signer policy refused a lending action");
     return "This action isn't allowed for your wallet right now. Nothing was sent, and your funds are safe.";
   }
-  if (/insufficient|exceeds balance/i.test(message)) return "Not enough balance for this.";
+  if (/Refusing to sign/.test(message)) return "The venue's transaction didn't match the request, so nothing was signed. Your funds are safe.";
   if (/insufficient liquidity/i.test(message)) return "The market doesn't have that much USDC free right now.";
-  if (/insufficient collateral/i.test(message)) return "That would leave too little collateral behind the loan.";
-  if (/reverted/i.test(message)) return "The transaction reverted on-chain. Nothing moved.";
+  if (/insufficient/i.test(message)) return "Not enough balance for this.";
   return message.length < 160 ? message : "The lending move couldn't be completed.";
-}
-
-interface Call {
-  to: string;
-  data: Hex;
-  label: string;
-}
-
-/** Approves exactly what the next call spends, unless enough is already approved. */
-async function approvalIfNeeded(token: string, owner: string, spender: string, amount: bigint, label: string): Promise<Call | null> {
-  const current = await erc20Allowance(HOME_CHAIN, token, owner, spender);
-  if (current >= amount) return null;
-  return { to: token, data: encodeApprove(spender, amount), label };
-}
-
-interface Plan {
-  calls: Call[];
-  venue: "aave" | "morpho_vault" | "morpho_market";
-  marketName: string;
-  asset: string;
-  amount: string;
-}
-
-/** Works out the transactions for one move, checking balances and the safety margin first. Sends nothing. */
-async function planAction(wallets: SigningWallets, input: LendingActionInput): Promise<Plan> {
-  const owner = wallets.evmAddress as Hex;
-  const client = evmClient(HOME_CHAIN);
-  const market = await lendingMarket(input.marketId);
-  if (!market) throw badRequest("unknown_market", "That lending market isn't offered here.");
-  const amountUsdc = input.amount ? parseUnits(input.amount, 6) : 0n;
-  const walletUsdc = () => client.readContract({ address: BASE_USDC as Hex, abi: erc20Abi, functionName: "balanceOf", args: [owner] });
-  const needUsdc = async (amount: bigint) => {
-    const have = await walletUsdc();
-    if (have < amount) throw conflict("insufficient_balance", `You have $${usdc(have).toFixed(2)} USDC, and this needs $${usdc(amount).toFixed(2)}.`);
-  };
-  const base = { venue: market.venue, marketName: market.name };
-
-  if (market.venue === "aave") {
-    const pool = AAVE_BASE.pool as Hex;
-    if (input.action === "supply") {
-      const amount = input.max ? await walletUsdc() : amountUsdc;
-      if (amount <= 0n) throw badRequest("invalid_amount", "There's no USDC to supply.");
-      await needUsdc(amount);
-      const approve = await approvalIfNeeded(BASE_USDC, owner, pool, amount, "Approve USDC for Aave");
-      return { ...base, asset: "USDC", amount: usdc(amount).toFixed(), calls: [...(approve ? [approve] : []), { to: pool, label: "Supply to Aave", data: encodeFunctionData({ abi: AAVE_POOL_ABI, functionName: "supply", args: [BASE_USDC as Hex, amount, owner, 0] }) }] };
-    }
-    if (input.action === "withdraw") {
-      const supplied = await client.readContract({ address: AAVE_BASE.aUsdc as Hex, abi: erc20Abi, functionName: "balanceOf", args: [owner] });
-      if (supplied === 0n) throw conflict("nothing_supplied", "You have nothing in Aave to withdraw.");
-      const all = input.max || amountUsdc >= supplied;
-      return { ...base, asset: "USDC", amount: usdc(all ? supplied : amountUsdc).toFixed(), calls: [{ to: pool, label: "Withdraw from Aave", data: encodeFunctionData({ abi: AAVE_POOL_ABI, functionName: "withdraw", args: [BASE_USDC as Hex, all ? maxUint256 : amountUsdc, owner] }) }] };
-    }
-    throw badRequest("unsupported", "Aave here is for earning on USDC. Borrow against stocks in a stock market instead.");
-  }
-
-  if (market.venue === "morpho_vault") {
-    const vault = market.id as Hex;
-    if (input.action === "supply") {
-      const amount = input.max ? await walletUsdc() : amountUsdc;
-      if (amount <= 0n) throw badRequest("invalid_amount", "There's no USDC to deposit.");
-      await needUsdc(amount);
-      const approve = await approvalIfNeeded(BASE_USDC, owner, vault, amount, `Approve USDC for ${market.name}`);
-      return { ...base, asset: "USDC", amount: usdc(amount).toFixed(), calls: [...(approve ? [approve] : []), { to: vault, label: `Deposit to ${market.name}`, data: encodeFunctionData({ abi: VAULT_ABI, functionName: "deposit", args: [amount, owner] }) }] };
-    }
-    if (input.action === "withdraw") {
-      const [shares, available] = await Promise.all([
-        client.readContract({ address: vault, abi: VAULT_ABI, functionName: "balanceOf", args: [owner] }),
-        client.readContract({ address: vault, abi: VAULT_ABI, functionName: "maxWithdraw", args: [owner] }),
-      ]);
-      if (shares === 0n) throw conflict("nothing_supplied", `You have nothing in ${market.name} to withdraw.`);
-      if (input.max) return { ...base, asset: "USDC", amount: usdc(available).toFixed(), calls: [{ to: vault, label: `Withdraw from ${market.name}`, data: encodeFunctionData({ abi: VAULT_ABI, functionName: "redeem", args: [shares, owner, owner] }) }] };
-      if (amountUsdc > available) throw conflict("too_much", `You can withdraw up to $${usdc(available).toFixed(2)} from ${market.name} right now.`);
-      return { ...base, asset: "USDC", amount: usdc(amountUsdc).toFixed(), calls: [{ to: vault, label: `Withdraw from ${market.name}`, data: encodeFunctionData({ abi: VAULT_ABI, functionName: "withdraw", args: [amountUsdc, owner, owner] }) }] };
-    }
-    throw badRequest("unsupported", "Vaults are for earning on USDC.");
-  }
-
-  // A Morpho stock market.
-  const def = stockMarketDef(market.id)!;
-  const token = stockToken(def.ticker)!;
-  const params = marketParamsFor(def);
-  const blue = MORPHO_BASE.blue as Hex;
-  const [position, state, priceRaw] = await Promise.all([
-    client.readContract({ address: blue, abi: MORPHO_ABI, functionName: "position", args: [def.id as Hex, owner] }),
-    readMarketState(def.id),
-    readOraclePrice(def),
-  ]);
-  const [supplyShares, borrowShares, collateral] = position;
-  const borrowed = sharesToAssetsUp(borrowShares, state.totalBorrowAssets, state.totalBorrowShares);
-  const supplied = sharesToAssetsDown(supplyShares, state.totalSupplyAssets, state.totalSupplyShares);
-  const liquidity = state.totalSupplyAssets - state.totalBorrowAssets;
-  const lltv = Number(params.lltv) / 1e18;
-  const price = oraclePriceUsd(priceRaw, token.decimals);
-  const collateralQty = Number(fromUnits(collateral, token.decimals).toFixed());
-  const borrowedUsd = Number(usdc(borrowed).toFixed());
-  const tokenAmount = input.amount ? parseUnits(input.amount, token.decimals) : 0n;
-
-  switch (input.action as LendingAction) {
-    case "supply": {
-      const amount = input.max ? await walletUsdc() : amountUsdc;
-      if (amount <= 0n) throw badRequest("invalid_amount", "There's no USDC to lend.");
-      await needUsdc(amount);
-      const approve = await approvalIfNeeded(BASE_USDC, owner, blue, amount, "Approve USDC for Morpho");
-      return { ...base, asset: "USDC", amount: usdc(amount).toFixed(), calls: [...(approve ? [approve] : []), { to: blue, label: `Lend USDC in ${market.name}`, data: encodeFunctionData({ abi: MORPHO_ABI, functionName: "supply", args: [params, amount, 0n, owner, "0x"] }) }] };
-    }
-    case "withdraw": {
-      if (supplyShares === 0n) throw conflict("nothing_supplied", `You have nothing lent in ${market.name}.`);
-      const all = input.max || amountUsdc >= supplied;
-      const amount = all ? supplied : amountUsdc;
-      if (amount > liquidity) throw conflict("no_liquidity", `Only $${usdc(liquidity).toFixed(2)} is free in ${market.name} right now, because the rest is borrowed. Try a smaller amount or come back later.`);
-      return {
-        ...base,
-        asset: "USDC",
-        amount: usdc(amount).toFixed(),
-        calls: [{ to: blue, label: `Withdraw USDC from ${market.name}`, data: encodeFunctionData({ abi: MORPHO_ABI, functionName: "withdraw", args: all ? [params, 0n, supplyShares, owner, owner] : [params, amount, 0n, owner, owner] }) }],
-      };
-    }
-    case "supply_collateral": {
-      const have = await client.readContract({ address: token.address as Hex, abi: erc20Abi, functionName: "balanceOf", args: [owner] });
-      const amount = input.max ? have : tokenAmount;
-      if (amount <= 0n) throw badRequest("invalid_amount", `You have no ${token.symbol} to post.`);
-      if (have < amount) throw conflict("insufficient_balance", `You have ${fromUnits(have, token.decimals).toFixed()} ${token.symbol}.`);
-      const approve = await approvalIfNeeded(token.address, owner, blue, amount, `Approve ${token.symbol} for Morpho`);
-      return { ...base, asset: token.symbol, amount: fromUnits(amount, token.decimals).toFixed(), calls: [...(approve ? [approve] : []), { to: blue, label: `Post ${token.symbol} as collateral`, data: encodeFunctionData({ abi: MORPHO_ABI, functionName: "supplyCollateral", args: [params, amount, owner, "0x"] }) }] };
-    }
-    case "withdraw_collateral": {
-      if (collateral === 0n) throw conflict("no_collateral", `You have no ${token.symbol} posted here.`);
-      const maxOut = lendingMaxCollateralOut(collateralQty, price, borrowedUsd, lltv);
-      const maxOutRaw = borrowed === 0n ? collateral : parseUnits(maxOut.toFixed(token.decimals), token.decimals);
-      const amount = input.max ? maxOutRaw : tokenAmount;
-      if (amount <= 0n) throw conflict("health", `Repay some of the loan first. Taking collateral out now would put it below a ${LENDING_MIN_HEALTH} health factor.`);
-      if (amount > maxOutRaw) throw conflict("health", `You can take out up to ${fromUnits(maxOutRaw, token.decimals).toFixed()} ${token.symbol} and keep the loan safe.`);
-      return { ...base, asset: token.symbol, amount: fromUnits(amount, token.decimals).toFixed(), calls: [{ to: blue, label: `Take back ${token.symbol}`, data: encodeFunctionData({ abi: MORPHO_ABI, functionName: "withdrawCollateral", args: [params, amount, owner, owner] }) }] };
-    }
-    case "borrow": {
-      const room = lendingMaxBorrow(collateralQty * price, borrowedUsd, lltv);
-      const roomRaw = parseUnits(room.toFixed(6), 6);
-      const amount = input.max ? (roomRaw < liquidity ? roomRaw : liquidity) : amountUsdc;
-      if (collateral === 0n) throw conflict("no_collateral", `Post ${token.symbol} as collateral first.`);
-      if (amount <= 0n) throw conflict("health", "There's no room to borrow more and keep the loan safe.");
-      if (amount > roomRaw) throw conflict("health", `You can borrow up to $${room.toFixed(2)} more and keep a ${LENDING_MIN_HEALTH} health factor.`);
-      if (amount > liquidity) throw conflict("no_liquidity", `Only $${usdc(liquidity).toFixed(2)} USDC is free to borrow in ${market.name} right now.`);
-      return { ...base, asset: "USDC", amount: usdc(amount).toFixed(), calls: [{ to: blue, label: `Borrow USDC against ${token.symbol}`, data: encodeFunctionData({ abi: MORPHO_ABI, functionName: "borrow", args: [params, amount, 0n, owner, owner] }) }] };
-    }
-    case "repay": {
-      if (borrowShares === 0n) throw conflict("no_debt", `You have no loan in ${market.name}.`);
-      const all = input.max || amountUsdc >= borrowed;
-      // Interest keeps accruing until the transaction lands, so a full repay approves a hair more than today's debt.
-      const amount = all ? borrowed + borrowed / 1000n + 10n : amountUsdc;
-      await needUsdc(all ? borrowed : amount);
-      const approve = await approvalIfNeeded(BASE_USDC, owner, blue, amount, "Approve USDC for Morpho");
-      return {
-        ...base,
-        asset: "USDC",
-        amount: usdc(all ? borrowed : amount).toFixed(),
-        calls: [...(approve ? [approve] : []), { to: blue, label: `Repay in ${market.name}`, data: encodeFunctionData({ abi: MORPHO_ABI, functionName: "repay", args: all ? [params, 0n, borrowShares, owner, "0x"] : [params, amount, 0n, owner, "0x"] }) }],
-      };
-    }
-  }
 }
 
 function actionLine(a: LendingActionView): string {
@@ -385,7 +458,7 @@ const HEALTH_WARN_EVERY_S = 6 * 3600;
 
 /**
  * Worker: warns anyone whose stock-backed loan is getting close to liquidation, at most every six hours per loan.
- * Morpho liquidates at a health factor of 1.0, and stocks can gap at the open, so the warning comes early.
+ * Kamino liquidates at a health factor of 1.0, and stocks can gap at the open, so the warning comes early.
  */
 export async function watchLoanHealth(): Promise<number> {
   const borrowers = await db()
@@ -406,33 +479,39 @@ export async function watchLoanHealth(): Promise<number> {
   return warned;
 }
 
-/** Runs one lending move from the user's own wallet, through the gasless path that carries Front Run's Builder Code. */
-export async function performLendingAction(userId: string, input: LendingActionInput, opts: { agentReason?: string } = {}): Promise<LendingActionView> {
+async function liveWallets(userId: string): Promise<SigningWallets> {
   if (isPaperMode()) throw conflict("live_only", "Lending works with real USDC only, so it's off in paper mode.");
-  if (!serverSigningConfigured() || !(await signerStatus(userId)).active) throw conflict("needs_one_tap", "Turn on one-tap trading first, so lending moves can be signed for you.");
+  if (!solanaSigningConfigured() || !(await signerStatus(userId)).active) throw conflict("needs_one_tap", "Turn on one-tap trading first, so lending moves can be signed for you.");
+  const wallets = await loadSigningWallets(userId);
+  if (!wallets.solanaAddress || !wallets.solanaWalletId) throw conflict("wallet_not_ready", "Your Solana wallet isn't ready yet.");
+  return wallets;
+}
+
+/** Runs one lending move from the user's own Solana wallet. */
+export async function performLendingAction(userId: string, input: LendingActionInput, opts: { agentReason?: string } = {}): Promise<LendingActionView> {
+  const wallets = await liveWallets(userId);
+  const wallet = wallets.solanaAddress!;
   return withLock(userId, async () => {
-    const wallets = await loadSigningWallets(userId);
-    const plan = await planAction(wallets, input);
+    const plan = await planAction(wallet, input);
     const [row] = await db()
       .insert(schema.lendingActions)
       .values({ userId, venue: plan.venue, marketId: input.marketId, marketName: plan.marketName, action: input.action, asset: plan.asset, amount: plan.amount, agentReason: opts.agentReason ?? null })
       .returning();
-    const tradeId = randomUUID();
-    let lastHash: string | null = null;
+    let txHash: string | null = null;
     try {
-      for (const [i, call] of plan.calls.entries()) {
-        const result = await performServerStep(wallets, { id: `lend-${i}`, kind: "evm_tx", chain: HOME_CHAIN, label: call.label, to: call.to, data: call.data, waitForReceipt: true }, { userId, tradeId });
-        lastHash = result.txHash ?? lastHash;
-      }
-      const [done] = await db().update(schema.lendingActions).set({ status: "done", txHash: lastHash }).where(eq(schema.lendingActions.id, row!.id)).returning();
-      await db().insert(schema.auditLog).values({ userId, action: `lending_${input.action}`, detail: { id: row!.id, market: input.marketId, amount: plan.amount, asset: plan.asset, tx: lastHash } });
+      const transactionBase64 = await plan.build();
+      await checkTransaction(userId, wallet, transactionBase64, plan);
+      const result = await performServerStep(wallets, { id: "lend", kind: "svm_tx", chain: "solana", label: plan.label, transactionBase64, broadcast: true, sponsor: true }, { userId, tradeId: randomUUID() });
+      txHash = result.txHash ?? null;
+      const [done] = await db().update(schema.lendingActions).set({ status: "done", txHash }).where(eq(schema.lendingActions.id, row!.id)).returning();
+      await db().insert(schema.auditLog).values({ userId, action: `lending_${input.action}`, detail: { id: row!.id, market: input.marketId, amount: plan.amount, asset: plan.asset, tx: txHash } });
       const view = toView(done!);
       await notifyLending(userId, `${actionLine(view)}.`, false);
       return view;
     } catch (err) {
       const message = friendlyError(err);
       logger.warn({ userId, action: input.action, err: err instanceof Error ? err.message.slice(0, 300) : err }, "lending action failed");
-      const [failed] = await db().update(schema.lendingActions).set({ status: "failed", error: message, txHash: lastHash }).where(eq(schema.lendingActions.id, row!.id)).returning();
+      const [failed] = await db().update(schema.lendingActions).set({ status: "failed", error: message, txHash }).where(eq(schema.lendingActions.id, row!.id)).returning();
       return toView(failed!);
     }
   });
@@ -441,7 +520,7 @@ export async function performLendingAction(userId: string, input: LendingActionI
 /** Checks a move without sending it: the same balance and safety checks, and what it would do. */
 export async function previewLendingAction(userId: string, input: LendingActionInput): Promise<{ asset: string; amount: string; steps: string[] }> {
   const wallets = await loadSigningWallets(userId);
-  const plan = await planAction(wallets, input);
-  return { asset: plan.asset, amount: plan.amount, steps: plan.calls.map((c) => c.label) };
+  if (!wallets.solanaAddress) throw conflict("wallet_not_ready", "Your Solana wallet isn't ready yet.");
+  const plan = await planAction(wallets.solanaAddress, input);
+  return { asset: plan.asset, amount: plan.amount, steps: [plan.label] };
 }
-

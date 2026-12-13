@@ -1,6 +1,6 @@
 "use client";
 
-import { D, formatUsd, stockToken } from "@frontrun/core";
+import { D, formatUsd, stockToken } from "@firstlight/core";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { DesksSwitch } from "@/components/lending";
@@ -14,8 +14,9 @@ export default function StocksPage() {
   const stocks = useStocks();
   const portfolio = useQuery({ queryKey: ["portfolio"], queryFn: () => api.portfolio(), enabled: status === "in", refetchInterval: 30_000 });
 
-  const holdings = (portfolio.data?.open ?? []).filter((p) => p.token.chain === "base" && stockToken(p.token.address));
-  const heldBy = new Map(holdings.map((p) => [p.token.address.toLowerCase(), p]));
+  const holdings = (portfolio.data?.open ?? []).filter((p) => p.token.chain === "solana" && stockToken(p.token.address));
+  // Solana mints are case-sensitive, so they're matched exactly.
+  const heldBy = new Map(holdings.map((p) => [p.token.address, p]));
   const value = holdings.reduce((a, p) => a.add(p.valueUsd ?? 0), D(0));
   const unrealized = holdings.reduce((a, p) => a.add(p.unrealizedPnlUsd ?? 0), D(0));
 
@@ -25,7 +26,7 @@ export default function StocksPage() {
       <div className="px-4 pb-8">
         <DesksSwitch current="stocks" />
         <p className="mb-4 text-sm text-muted">
-          Tokenized shares from Coinbase, on Base. Each token tracks one share. Buy with USDC from your own wallet, hold them like any token, or borrow USDC against them on{" "}
+          xStocks: tokenized shares on Solana, each backed by a real share. Buy with USDC from your own wallet through Jupiter, hold them like any token, or borrow USDC against them on{" "}
           <Link href="/lend" className="font-medium text-signal">
             Lend
           </Link>
@@ -51,14 +52,14 @@ export default function StocksPage() {
               <span className="w-16 text-right">24h</span>
             </div>
             {stocks.data.stocks.map((s) => {
-              const p = heldBy.get(s.address.toLowerCase());
+              const p = heldBy.get(s.address);
               return <StockRow key={s.ticker} s={s} held={p ? { qty: p.qty, valueUsd: p.valueUsd } : undefined} />;
             })}
           </div>
         )}
 
         <p className="mt-5 text-xs leading-snug text-faint">
-          Price is what the token trades at in its pools on Aerodrome and Uniswap. Share is Chainlink&apos;s Coinbase price for the stock itself. A buy more than 3% above the share price is refused. The tokens trade around the clock. The share price doesn&apos;t move on weekends, so a token can drift from it then. Not for US persons.
+          Price is what the token trades at on Solana right now, from Jupiter&apos;s routes across its pools. Share is the stock&apos;s own price, from Pyth or Pacifica&apos;s oracle. While the stock market is open, a buy more than 3% above the share price is refused. The tokens trade around the clock, but the shares don&apos;t, so a token can drift from the share price on nights and weekends. The issuer can pause or freeze xStocks. Not for US persons.
         </p>
       </div>
     </div>

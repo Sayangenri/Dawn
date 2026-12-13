@@ -1,4 +1,4 @@
-import { CHAIN_KEYS, D, checkSpendCaps, formatPrice, isValidAddress, liveBadge, tokenKey, type ChainKey, type OrderType, type TradeStatus, AGENT_ACTIVITIES, AGENT_ACTIVITY_LABELS, type AgentActivity } from "@frontrun/core";
+import { CHAIN_KEYS, D, checkSpendCaps, formatPrice, isValidAddress, liveBadge, tokenKey, type ChainKey, type OrderType, type TradeStatus, AGENT_ACTIVITIES, AGENT_ACTIVITY_LABELS, type AgentActivity } from "@firstlight/core";
 import { and, eq, sql } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { AppError } from "../errors";
@@ -67,7 +67,7 @@ export const AGENT_TOOLS: ToolSpec[] = [
     function: {
       name: "list_tokens",
       description:
-        "Tokens that are trending or newly listed right now, with price, liquidity, market cap, volume and recent price change. New pools are far riskier. list \"stocks\" gives Coinbase's tokenized stocks on Base (NVDA, TSLA, AAPL and others): one token tracks one share, with Chainlink's share price next to the token's own price, and whether the stock market is open.",
+        "Tokens that are trending or newly listed right now, with price, liquidity, market cap, volume and recent price change. New pools are far riskier. list \"stocks\" gives xStocks, tokenized stocks on Solana (NVDA, TSLA, AAPL and others): one token tracks one share, with the share price next to the token's own price, and whether the stock market is open. xStocks trade around the clock, but drift further from the share price while the market is shut.",
       parameters: { type: "object", properties: { list: { type: "string", enum: ["trending", "new", "stocks"] }, chain: chainProp }, required: ["list"] },
     },
   },

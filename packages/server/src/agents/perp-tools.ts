@@ -1,4 +1,4 @@
-import { AGENT_PERP_MAX_LEVERAGE, D, checkSpendCaps, defaultPerpSignal, indicatorSnapshot, perpOrderProblem, type PerpAssetClass, type PerpPositionView } from "@frontrun/core";
+import { AGENT_PERP_MAX_LEVERAGE, D, checkSpendCaps, defaultPerpSignal, indicatorSnapshot, perpOrderProblem, type PerpAssetClass, type PerpPositionView } from "@firstlight/core";
 import { AppError } from "../errors";
 import { perpCandles, perpMarket, perpMarkets } from "../perps/markets";
 import { closePerp, listPerps, openPerp, updatePerpTpSl } from "../perps/service";
@@ -18,7 +18,7 @@ export const PERP_TOOLS: ToolSpec[] = [
     function: {
       name: "list_perp_markets",
       description:
-        "Perp markets on Veranta, on Base: tokenized stocks first, then crypto, FX, metals and commodities. Each has its price, whether it's open now (stocks follow US market hours), the leverage range, the smallest position, open interest and funding. Filter by asset class or search by ticker.",
+        "Perp markets on Pacifica, on Solana: stocks first, then crypto, metals, FX and commodities. Every market trades around the clock, stocks included. Each has its price, the leverage range, the smallest position, open interest and hourly funding. Filter by asset class or search by ticker.",
       parameters: {
         type: "object",
         properties: {
@@ -37,10 +37,10 @@ export const PERP_TOOLS: ToolSpec[] = [
       parameters: {
         type: "object",
         properties: {
-          pairIndex: { type: "number", description: "The market's pairIndex from list_perp_markets." },
+          symbol: { type: "string", description: "The market's symbol from list_perp_markets, e.g. BTC or NVDA." },
           timeframe: { type: "string", enum: TIMEFRAMES, description: "Candle size. 1h if unsure." },
         },
-        required: ["pairIndex"],
+        required: ["symbol"],
       },
     },
   },
@@ -48,19 +48,19 @@ export const PERP_TOOLS: ToolSpec[] = [
     type: "function",
     function: {
       name: "open_perp",
-      description: `Opens a long or short perp with your USDC as collateral. Collateral counts against your per-trade and daily limits. Leverage is capped at ${AGENT_PERP_MAX_LEVERAGE}x and the market's own maximum. A stop-loss is required. Position size (collateral times leverage) has to reach the market's minimum, usually $100. Your thesis is shown publicly on the position.`,
+      description: `Opens a long or short perp with your USDC as collateral. Collateral counts against your per-trade and daily limits. Leverage is capped at ${AGENT_PERP_MAX_LEVERAGE}x and the market's own maximum. A stop-loss is required. Position size (collateral times leverage) has to reach the market's minimum, usually $10. You can hold one position per market. Your thesis is shown publicly on the position.`,
       parameters: {
         type: "object",
         properties: {
-          pairIndex: { type: "number" },
+          symbol: { type: "string", description: "The market's symbol from list_perp_markets." },
           side: { type: "string", enum: ["long", "short"] },
           collateralUsd: { type: "number", description: "USDC to put up." },
-          leverage: { type: "number" },
+          leverage: { type: "number", description: "A whole number: Pacifica takes whole-number leverage." },
           stopLoss: { type: "number", description: "Price to close at a loss. Below the price for a long, above it for a short." },
           takeProfit: { type: "number", description: "Price to close at a profit. Optional." },
           thesis: { type: "string", description: `Why, in your own words, up to ${THESIS_MAX} characters. Shown publicly.` },
         },
-        required: ["pairIndex", "side", "collateralUsd", "leverage", "stopLoss", "thesis"],
+        required: ["symbol", "side", "collateralUsd", "leverage", "stopLoss", "thesis"],
       },
     },
   },
@@ -105,7 +105,6 @@ function short(p: PerpPositionView) {
   return {
     positionId: p.id,
     market: p.market.symbol,
-    pairIndex: p.market.pairIndex,
     side: p.side,
     status: p.status,
     collateralUsd: p.collateralUsd,
@@ -133,7 +132,6 @@ async function markets(args: Record<string, unknown>): Promise<ToolOutcome> {
   return {
     result: {
       markets: items.slice(0, 25).map((m) => ({
-        pairIndex: m.pairIndex,
         symbol: m.symbol,
         assetClass: m.assetClass,
         priceUsd: m.priceUsd,
@@ -151,11 +149,11 @@ async function markets(args: Record<string, unknown>): Promise<ToolOutcome> {
 }
 
 async function analysis(args: Record<string, unknown>): Promise<ToolOutcome> {
-  const pairIndex = Math.floor(Number(args.pairIndex));
+  const symbol = typeof args.symbol === "string" ? args.symbol.trim() : "";
   const timeframe = TIMEFRAMES.includes(args.timeframe as (typeof TIMEFRAMES)[number]) ? (args.timeframe as string) : "1h";
-  const market = await perpMarket(pairIndex);
-  if (!market) throw new AppError(404, "unknown_market", "There's no perp market with that pairIndex.");
-  const candles = await perpCandles(pairIndex, timeframe);
+  const market = await perpMarket(symbol);
+  if (!market) throw new AppError(404, "unknown_market", "There's no perp market with that symbol. Call list_perp_markets.");
+  const candles = await perpCandles(market.symbol, timeframe);
   const snapshot = indicatorSnapshot(candles);
   if (!snapshot || snapshot.candles < 60) {
     return { result: { error: "Not enough price history on that timeframe to read the indicators." }, summary: `Couldn't analyse ${market.symbol}`, ok: false, acted: false };
@@ -165,7 +163,6 @@ async function analysis(args: Record<string, unknown>): Promise<ToolOutcome> {
   return {
     result: {
       market: market.symbol,
-      pairIndex,
       timeframe,
       livePriceUsd: market.priceUsd,
       isOpen: market.isOpen,
@@ -183,18 +180,19 @@ async function analysis(args: Record<string, unknown>): Promise<ToolOutcome> {
 }
 
 async function open(ctx: ToolContext, args: Record<string, unknown>): Promise<ToolOutcome> {
-  const pairIndex = Math.floor(Number(args.pairIndex));
+  const symbol = typeof args.symbol === "string" ? args.symbol.trim() : "";
   const side = args.side === "short" ? "short" : args.side === "long" ? "long" : null;
   if (!side) throw new AppError(400, "bad_side", "side has to be long or short.");
   const collateral = num(args.collateralUsd, "collateralUsd");
-  const leverage = num(args.leverage, "leverage");
+  const leverage = Math.floor(num(args.leverage, "leverage"));
+  if (leverage < 1) throw new AppError(400, "bad_number", "leverage has to be at least 1.");
   const stopLoss = num(args.stopLoss, "stopLoss");
   const takeProfit = args.takeProfit === undefined || args.takeProfit === null ? undefined : num(args.takeProfit, "takeProfit");
   const thesis = typeof args.thesis === "string" ? args.thesis.replace(/https?:\/\/\S+/g, "").trim().slice(0, THESIS_MAX) : "";
   if (thesis.length < 10) throw new AppError(400, "bad_thesis", "Write why you're taking this trade in thesis.");
 
-  const market = await perpMarket(pairIndex);
-  if (!market) throw new AppError(404, "unknown_market", "There's no perp market with that pairIndex.");
+  const market = await perpMarket(symbol);
+  if (!market) throw new AppError(404, "unknown_market", "There's no perp market with that symbol. Call list_perp_markets.");
   const refuse = (message: string): ToolOutcome => ({ result: { refused: message, nothingWasOpened: true }, summary: `Wanted to ${side} ${market.symbol}: ${message}`, ok: false, acted: false });
 
   if (leverage > AGENT_PERP_MAX_LEVERAGE) return refuse(`The most leverage you may use is ${AGENT_PERP_MAX_LEVERAGE}x.`);
@@ -210,12 +208,12 @@ async function open(ctx: ToolContext, args: Record<string, unknown>): Promise<To
 
   if (ctx.budget.trades <= 0) throw new AppError(429, "run_limit", "That's the limit of trades in one round. Wait for the next one.");
   ctx.budget.trades -= 1;
-  const placed = await openPerp(ctx.user.id, { pairIndex, side, collateralUsd: collateral, leverage, stopLoss, takeProfit }, { agentReason: thesis });
+  const placed = await openPerp(ctx.user.id, { symbol: market.symbol, side, collateralUsd: collateral, leverage, stopLoss, takeProfit }, { agentReason: thesis });
   const what = `${side} ${market.symbol} at ${leverage}x with $${D(collateral).toDecimalPlaces(2).toFixed()}`;
   if (placed.status === "failed") return { result: { ...short(placed), error: placed.error, nothingWasOpened: true }, summary: `Tried to open a ${what}: ${placed.error ?? "it failed"}`, ok: false, acted: false };
   const settling = placed.status === "pending";
   return {
-    result: { ...short(placed), ...(settling ? { note: "Sent. Veranta fills it on its next price update, usually within seconds." } : {}) },
+    result: { ...short(placed), ...(settling ? { note: "Sent. Pacifica usually fills it within seconds; it shows as open once it does." } : {}) },
     summary: settling ? `Opening a ${what}` : `Opened a ${what}`,
     ok: true,
     acted: true,

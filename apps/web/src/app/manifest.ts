@@ -2,14 +2,14 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "Front Run",
-    short_name: "Front Run",
-    description: "Trade any token from one USDC balance on Base, with thesis posts from people who actually hold.",
+    name: "Firstlight",
+    short_name: "Firstlight",
+    description: "Trade anything from one USDC balance that settles on Solana, with thesis posts from people who actually hold.",
     start_url: "/discovery",
     display: "standalone",
     orientation: "portrait",
-    background_color: "#050507",
-    theme_color: "#050507",
+    background_color: "#07060c",
+    theme_color: "#07060c",
     categories: ["finance"],
     icons: [
       { src: "/brand/icon-192.png", sizes: "192x192", type: "image/png" },

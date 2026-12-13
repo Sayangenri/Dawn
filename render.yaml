@@ -1,7 +1,8 @@
 # The whole app on Render, in Singapore next to the Neon database.
-# Secrets aren't listed here: they go straight into the frontrun-server group on Render.
+# Every name here is prefixed firstlight-* so this Solana build never collides with the Base build's services.
+# Secrets aren't listed here: they go straight into the firstlight-server group on Render.
 envVarGroups:
-  - name: frontrun-server
+  - name: firstlight-server
     envVars:
       - key: NODE_VERSION
         value: 24.2.0
@@ -13,55 +14,55 @@ envVarGroups:
         value: live
       # Every browser origin allowed to call the API (CORS and the websocket), comma-separated.
       - key: APP_ORIGIN
-        value: https://tryfrontrun.xyz,https://www.tryfrontrun.xyz,https://frontrun.onrender.com
+        value: https://firstlight.onrender.com
 
 services:
   - type: web
-    name: frontrun
+    name: firstlight
     runtime: node
     region: singapore
-    buildCommand: corepack pnpm install --frozen-lockfile --prod=false --filter "@frontrun/web..." && corepack pnpm --filter @frontrun/web build
+    buildCommand: corepack pnpm install --frozen-lockfile --prod=false --filter "@firstlight/web..." && corepack pnpm --filter @firstlight/web build
     startCommand: cd apps/web && node_modules/.bin/next start --port $PORT
     envVars:
       - key: NODE_VERSION
         value: 24.2.0
       # Next.js fixes these into the site when it builds.
       - key: NEXT_PUBLIC_API_URL
-        value: https://frontrun-api.onrender.com
+        value: https://firstlight-api.onrender.com
       - key: NEXT_PUBLIC_APP_URL
-        value: https://tryfrontrun.xyz
+        value: https://firstlight.onrender.com
 
   - type: web
-    name: frontrun-api
+    name: firstlight-api
     runtime: node
     region: singapore
     healthCheckPath: /health
-    buildCommand: corepack pnpm install --frozen-lockfile --prod=false --filter "@frontrun/api..." && corepack pnpm --filter @frontrun/api build
+    buildCommand: corepack pnpm install --frozen-lockfile --prod=false --filter "@firstlight/api..." && corepack pnpm --filter @firstlight/api build
     startCommand: API_PORT=$PORT node apps/api/dist/index.js
     envVars:
-      - fromGroup: frontrun-server
+      - fromGroup: firstlight-server
       - key: REDIS_URL
         fromService:
           type: keyvalue
-          name: frontrun-redis
+          name: firstlight-redis
           property: connectionString
 
   - type: worker
-    name: frontrun-workers
+    name: firstlight-workers
     runtime: node
     region: singapore
-    buildCommand: corepack pnpm install --frozen-lockfile --prod=false --filter "@frontrun/workers..." && corepack pnpm --filter @frontrun/workers build
+    buildCommand: corepack pnpm install --frozen-lockfile --prod=false --filter "@firstlight/workers..." && corepack pnpm --filter @firstlight/workers build
     startCommand: node apps/workers/dist/index.js
     envVars:
-      - fromGroup: frontrun-server
+      - fromGroup: firstlight-server
       - key: REDIS_URL
         fromService:
           type: keyvalue
-          name: frontrun-redis
+          name: firstlight-redis
           property: connectionString
 
   - type: keyvalue
-    name: frontrun-redis
+    name: firstlight-redis
     region: singapore
     plan: free
     maxmemoryPolicy: noeviction

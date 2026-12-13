@@ -1,6 +1,6 @@
 "use client";
 
-import type { TokenListItem } from "@frontrun/core";
+import type { TokenListItem } from "@firstlight/core";
 import { useEffect, useState } from "react";
 import { Button, PillFilter, Sheet } from "./ui";
 
@@ -62,7 +62,7 @@ const MCAP_RANGE: Record<MarketFilters["mcap"], [number, number]> = {
   large: [1e8, Infinity],
 };
 
-const STORAGE_KEY = "frontrun.tokenFilters";
+const STORAGE_KEY = "firstlight.tokenFilters";
 
 /** How many filters are narrowing the list, for the button's badge. Sorting isn't counted. */
 export function activeFilterCount(f: MarketFilters): number {

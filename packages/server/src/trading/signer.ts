@@ -1,7 +1,7 @@
-import { CHAINS, D, HOME_CHAIN, builderCodeSuffix, fromBaseUnits, withBuilderCode, type ChainKey, type ExecStep, type StepResult } from "@frontrun/core";
+import { CHAINS, D, SOLANA_CAIP2, fromBaseUnits, type ChainKey, type ExecStep, type StepResult } from "@firstlight/core";
 import { PrivyClient } from "@privy-io/node";
 import { getBase58Decoder } from "@solana/kit";
-import { and, eq, gt, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { createWalletClient, http, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { db, schema } from "../db/client";
@@ -9,9 +9,10 @@ import { env } from "../env";
 import { AppError } from "../errors";
 import { logger } from "../logger";
 import { fetchTokens } from "../market/dexscreener";
-import { evmClient, sendSolanaLamports, solanaKeyAddress, solanaLamports, viemChain, waitForSolanaTx } from "../onchain";
+import { evmClient, viemChain } from "../onchain";
+import { lamportsOf, waitForSolanaTx } from "../solana";
+import { ensureSolForTransaction } from "./solana-gas";
 import { sendSponsored, sponsorshipConfigured } from "./sponsor";
-import { builderCodesFor } from "../builder-codes";
 
 let client: PrivyClient | undefined;
 
@@ -53,19 +54,17 @@ export interface SigningWallets {
   solanaAddress: string | null;
 }
 
-const SOLANA_MAINNET_CAIP2 = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
-
 async function waitForEvmReceipt(chain: ChainKey, hash: Hex) {
   const receipt = await evmClient(chain).waitForTransactionReceipt({ hash, timeout: 60_000 });
   if (receipt.status === "reverted") throw new Error("The transaction reverted on-chain.");
 }
 
-async function signAndBroadcast(wallets: SigningWallets, step: Extract<ExecStep, { kind: "evm_tx" }>, codes: string[]): Promise<Hex> {
+async function signAndBroadcast(wallets: SigningWallets, step: Extract<ExecStep, { kind: "evm_tx" }>): Promise<Hex> {
   const chain = step.chain;
   const public_ = evmClient(chain);
   const from = wallets.evmAddress as Hex;
   const to = step.to as Hex;
-  const data = withBuilderCode(step.data, codes);
+  const data = step.data as Hex;
   const value = step.value ? BigInt(step.value) : 0n;
   const [nonce, fees, gas] = await Promise.all([
     public_.getTransactionCount({ address: from, blockTag: "pending" }),
@@ -99,12 +98,11 @@ export function normalizePrivateKey(key: string): Hex {
   return (key.startsWith("0x") ? key : `0x${key}`) as Hex;
 }
 
-/** Where to read each native coin's USD price, used to size top-up costs. */
+/** Where to read each EVM native coin's USD price, used to size top-up costs. */
 const NATIVE_PRICE_REF: Record<string, { chain: ChainKey; address: string }> = {
   ETH: { chain: "base", address: "0x4200000000000000000000000000000000000006" },
   BNB: { chain: "bsc", address: "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c" },
   HYPE: { chain: "hyperevm", address: "0x5555555555555555555555555555555555555555" },
-  SOL: { chain: "solana", address: "So11111111111111111111111111111111111111112" },
 };
 
 async function nativePriceUsd(chain: ChainKey): Promise<string> {
@@ -115,27 +113,10 @@ async function nativePriceUsd(chain: ChainKey): Promise<string> {
 }
 
 /**
- * Plan fallback for a sell's first approval when Privy can't sponsor the chain: send the wallet just
- * enough native gas. The cost is recorded here and recovered from that sell's proceeds by Flash's
- * integrator fee, so the backend never takes a separate transfer from the user.
+ * Selling a token that lives on an EVM chain starts with a one-time approval, sent by the wallet there. When
+ * Privy can't sponsor that chain, the gas wallet sends just enough native gas. The cost is recorded here and
+ * recovered from that sell's proceeds by Flash's integrator fee, so the backend never takes a separate transfer.
  */
-/** Withdrawals a day that get gas sent for them, so the gas wallet can't be drained by repeated requests. */
-const WITHDRAWAL_TOPUPS_PER_DAY = 3;
-
-/**
- * A withdrawal is sent by the person's own wallet, which holds no ETH on Base. This sends just enough for it,
- * a few cents' worth, from the gas wallet. It skips wallets that already have enough.
- */
-export async function ensureGasForWithdrawal(userId: string): Promise<boolean> {
-  const wallets = await loadSigningWallets(userId);
-  const [row] = await db()
-    .select({ n: sql<number>`count(*)::int` })
-    .from(schema.gasTopups)
-    .where(and(eq(schema.gasTopups.userId, userId), eq(schema.gasTopups.chain, HOME_CHAIN), gt(schema.gasTopups.createdAt, new Date(Date.now() - 86_400_000))));
-  if ((row?.n ?? 0) >= WITHDRAWAL_TOPUPS_PER_DAY) return false;
-  return ensureGasForSetup({ chain: HOME_CHAIN, address: wallets.evmAddress, userId, tradeId: null });
-}
-
 export async function ensureGasForSetup(args: { chain: ChainKey; address: string; userId: string; tradeId: string | null }): Promise<boolean> {
   const { chain, address, userId, tradeId } = args;
   const key = env().GAS_TOPUP_PRIVATE_KEY;
@@ -147,11 +128,7 @@ export async function ensureGasForSetup(args: { chain: ChainKey; address: string
 
   const account = privateKeyToAccount(normalizePrivateKey(key));
   const wallet = createWalletClient({ account, chain: viemChain(chain), transport: http() });
-  // A wallet upgraded for gasless trading (EIP-7702) is a smart account: a payment carrying data reads as a call to
-  // a function it doesn't have, and reverts. Those get a plain payment; only a bare wallet's carries the Builder Code.
-  const code = await public_.getCode({ address: address as Hex }).catch(() => undefined);
-  const upgraded = !!code && code !== "0x";
-  const hash = await wallet.sendTransaction({ to: address as Hex, value: BigInt(topup), ...(upgraded ? {} : { data: builderCodeSuffix() }) });
+  const hash = await wallet.sendTransaction({ to: address as Hex, value: BigInt(topup) });
   await public_.waitForTransactionReceipt({ hash, timeout: 60_000 });
 
   const price = await nativePriceUsd(chain).catch(() => "0");
@@ -163,62 +140,26 @@ export async function ensureGasForSetup(args: { chain: ChainKey; address: string
   return true;
 }
 
-/**
- * What the Solana gas vault keeps a selling wallet at. Solana won't let a wallet that pays fees sit below
- * about 0.0009 SOL, and a new token account takes about 0.002 more, so this covers both plus the fees.
- */
-const SOL_GAS_TARGET_LAMPORTS = 3_500_000;
-const SOL_GAS_MIN_LAMPORTS = 3_000_000;
-/** The SOL stays in the person's wallet, so this keeps anyone from repeatedly emptying the vault. */
-const SOL_TOPUPS_PER_DAY = 3;
-const VAULT_LOW_LAMPORTS = 50_000_000;
-const SOLANA_FEE_ROOM_LAMPORTS = 20_000;
-
-export function solTopUpAmount(balanceLamports: number): number {
-  return balanceLamports >= SOL_GAS_MIN_LAMPORTS ? 0 : SOL_GAS_TARGET_LAMPORTS - balanceLamports;
-}
-
-/** The Solana side of the gas top-up: the vault sends the wallet enough SOL for a first sell's setup. */
-export async function ensureSolGasForSetup(args: { address: string; userId: string; tradeId: string }): Promise<boolean> {
-  const { address, userId, tradeId } = args;
-  const key = env().GAS_TOPUP_SOLANA_PRIVATE_KEY;
-  if (!key) return false;
-  const lamports = solTopUpAmount(await solanaLamports(address));
-  if (lamports === 0) return false;
-
-  const since = new Date(Date.now() - 86_400_000);
-  const recent = await db().select({ id: schema.gasTopups.id }).from(schema.gasTopups).where(and(eq(schema.gasTopups.userId, userId), eq(schema.gasTopups.chain, "solana"), gt(schema.gasTopups.createdAt, since)));
-  if (recent.length >= SOL_TOPUPS_PER_DAY) {
-    logger.warn({ userId, tradeId }, "Solana gas top-ups hit the daily limit");
-    throw new AppError(429, "gas_limit", "This wallet has used up its free Solana gas for today. Try again tomorrow. Your tokens are safe.");
-  }
-
-  const vault = await solanaKeyAddress(key);
-  const vaultBalance = await solanaLamports(vault);
-  if (vaultBalance < lamports + SOLANA_FEE_ROOM_LAMPORTS) throw new Error(`The Solana gas vault ${vault} is out of SOL.`);
-  if (vaultBalance < VAULT_LOW_LAMPORTS) logger.warn({ vault, lamports: vaultBalance }, "The Solana gas vault is running low");
-
-  const signature = await sendSolanaLamports(key, address, lamports);
-  await waitForSolanaTx(signature);
-
-  const price = await nativePriceUsd("solana").catch(() => "0");
-  const costUsd = D(fromBaseUnits(BigInt(lamports), 9)).mul(price).toFixed();
-  await db().insert(schema.gasTopups).values({ userId, chain: "solana", amountWei: String(lamports), costUsd, txHash: signature, tradeId });
-  await db()
-    .insert(schema.auditLog)
-    .values({ userId, action: "gas_topup", detail: { chain: "solana", lamports, costUsd, txHash: signature, tradeId } });
-  return true;
-}
-
-/** Enough for a setup transaction's base and priority fees. */
-const MIN_SOLANA_FEE_LAMPORTS = 50_000;
+/** Enough for a transaction's base and priority fees. */
+const MIN_SOLANA_FEE_LAMPORTS = 50_000n;
 
 export function isSponsorshipOff(err: unknown): boolean {
   return err instanceof Error && /sponsorship is not enabled/i.test(err.message);
 }
 
 export function needsSol(address: string): AppError {
-  return new AppError(422, "needs_sol", `Your first sell of a Solana token needs a tiny bit of SOL for the network fee. Send about 0.001 SOL to ${address}, then sell again. Your tokens are safe.`);
+  return new AppError(422, "needs_sol", `This needs a tiny bit of SOL for the network fee. Send about 0.005 SOL to ${address}, then try again. Your funds are safe.`);
+}
+
+/**
+ * Makes sure the wallet can pay for a transaction it's about to sign as fee payer: the gas vault covers exactly
+ * what a simulation says is missing. Without a vault, Privy's sponsorship is tried when sending instead.
+ */
+export async function coverSolanaFees(wallets: SigningWallets, transactionBase64: string, ctx: { userId: string; tradeId: string | null; purpose: string }): Promise<boolean> {
+  if (!env().GAS_TOPUP_SOLANA_PRIVATE_KEY) return false;
+  if (!wallets.solanaAddress) throw new Error("This account has no Solana wallet yet.");
+  await ensureSolForTransaction({ userId: ctx.userId, address: wallets.solanaAddress, transactionBase64, tradeId: ctx.tradeId, purpose: ctx.purpose });
+  return true;
 }
 
 /** Runs one signing step with the backend's policy-limited signer. Never used without a live grant. */
@@ -252,18 +193,16 @@ export async function performServerStep(wallets: SigningWallets, step: ExecStep,
       if (!wallets.evmWalletId) throw new Error("This wallet can't be signed for server-side.");
       if (sponsorshipConfigured(step.chain)) {
         // This has already landed by the time it returns.
-        const hash = await sendSponsored({ walletId: wallets.evmWalletId, sender: wallets.evmAddress, chain: step.chain, to: step.to, data: step.data, value: step.value, codes: await builderCodesFor(ctx.userId) });
+        const hash = await sendSponsored({ walletId: wallets.evmWalletId, sender: wallets.evmAddress, chain: step.chain, to: step.to, data: step.data, value: step.value });
         return { id: step.id, txHash: hash };
       }
-      if (step.chain !== "arc") {
-        try {
-          await ensureGasForSetup({ chain: step.chain, address: wallets.evmAddress, userId: ctx.userId, tradeId: ctx.tradeId });
-        } catch (err) {
-          logger.error({ chain: step.chain, err: err instanceof Error ? err.message.slice(0, 200) : err }, "ALERT: the gas wallet can't cover a first sell");
-          throw new AppError(503, "gas_unavailable", `The first sell on ${CHAINS[step.chain].name} needs a little gas, and the app can't cover it right now. Your tokens are safe.`);
-        }
+      try {
+        await ensureGasForSetup({ chain: step.chain, address: wallets.evmAddress, userId: ctx.userId, tradeId: ctx.tradeId });
+      } catch (err) {
+        logger.error({ chain: step.chain, err: err instanceof Error ? err.message.slice(0, 200) : err }, "ALERT: the gas wallet can't cover a first sell");
+        throw new AppError(503, "gas_unavailable", `The first sell on ${CHAINS[step.chain].name} needs a little gas, and the app can't cover it right now. Your tokens are safe.`);
       }
-      const hash = await signAndBroadcast(wallets, step, await builderCodesFor(ctx.userId));
+      const hash = await signAndBroadcast(wallets, step);
       if (step.waitForReceipt) await waitForEvmReceipt(step.chain, hash);
       return { id: step.id, txHash: hash };
     }
@@ -288,25 +227,18 @@ export async function performServerStep(wallets: SigningWallets, step: ExecStep,
             .wallets()
             .solana()
             .signAndSendTransaction(wallets.solanaWalletId!, {
-              caip2: SOLANA_MAINNET_CAIP2,
+              caip2: SOLANA_CAIP2,
               transaction: step.transactionBase64,
               ...(sponsor ? { sponsor: true } : {}),
               authorization_context: authContext(),
             });
-        // The next step signs an order that relies on this one, so it has to have landed first.
+        // A later step usually relies on this one (an order on a token account it creates), so it has to land first.
         const land = async (sponsor: boolean) => {
           const { hash } = await send(sponsor);
           await waitForSolanaTx(hash);
           return { id: step.id, txHash: hash };
         };
-        if (step.sponsor && env().GAS_TOPUP_SOLANA_PRIVATE_KEY) {
-          try {
-            await ensureSolGasForSetup({ address: wallets.solanaAddress!, userId: ctx.userId, tradeId: ctx.tradeId });
-          } catch (err) {
-            if (err instanceof AppError) throw err;
-            logger.error({ err: err instanceof Error ? err.message.slice(0, 200) : err }, "ALERT: the Solana gas vault can't cover a first sell");
-            throw new AppError(503, "gas_unavailable", "The first sell of a Solana token needs a little gas, and the app can't cover it right now. Your tokens are safe.");
-          }
+        if (step.sponsor && (await coverSolanaFees(wallets, step.transactionBase64, { userId: ctx.userId, tradeId: ctx.tradeId, purpose: step.label }))) {
           return await land(false);
         }
         try {
@@ -314,8 +246,8 @@ export async function performServerStep(wallets: SigningWallets, step: ExecStep,
         } catch (err) {
           if (!step.sponsor || !isSponsorshipOff(err)) throw err;
           // Privy won't pay on this app, so the wallet's own SOL has to cover the network fee.
-          logger.error("ALERT: Solana gas sponsorship is off in the Privy dashboard");
-          if ((await solanaLamports(wallets.solanaAddress!)) < MIN_SOLANA_FEE_LAMPORTS) throw needsSol(wallets.solanaAddress!);
+          logger.error("ALERT: Solana gas sponsorship is off in the Privy dashboard, and no gas vault is set");
+          if ((await lamportsOf(wallets.solanaAddress!)) < MIN_SOLANA_FEE_LAMPORTS) throw needsSol(wallets.solanaAddress!);
           return await land(false);
         }
       }
@@ -361,12 +293,13 @@ export async function loadSigningWallets(userId: string): Promise<SigningWallets
   const rows = await db().select().from(schema.wallets).where(eq(schema.wallets.userId, userId));
   const evm = rows.find((w) => w.chainType === "evm" && w.isEmbedded) ?? rows.find((w) => w.chainType === "evm");
   const sol = rows.find((w) => w.chainType === "solana" && w.isEmbedded) ?? rows.find((w) => w.chainType === "solana");
-  // Privy creates wallets just after first login, so this is a normal moment rather than a fault.
-  if (!evm) throw new AppError(409, "wallet_not_ready", "Your wallet is still being set up. Try again in a moment.");
+  // Privy creates both wallets just after first login, so this is a normal moment rather than a fault. The Solana
+  // wallet holds the account's USDC; the EVM one receives tokens bought on other chains.
+  if (!sol || !evm) throw new AppError(409, "wallet_not_ready", "Your wallet is still being set up. Try again in a moment.");
   return {
     evmWalletId: evm.privyWalletId,
     evmAddress: evm.address,
-    solanaWalletId: sol?.privyWalletId ?? null,
-    solanaAddress: sol?.address ?? null,
+    solanaWalletId: sol.privyWalletId,
+    solanaAddress: sol.address,
   };
 }

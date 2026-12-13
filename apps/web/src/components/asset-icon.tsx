@@ -1,6 +1,6 @@
 "use client";
 
-import type { PerpAssetClass } from "@frontrun/core";
+import type { PerpAssetClass } from "@firstlight/core";
 import { useStocks } from "./stocks";
 import { TokenIcon } from "./ui";
 
@@ -12,14 +12,15 @@ const localUrl = (sym: string) => `/brand/tokens/${sym}.${sym === "usdc" ? "svg"
 const FLAG: Record<string, string> = { EUR: "eu", GBP: "gb", JPY: "jp", AUD: "au", CAD: "ca", CHF: "ch", NZD: "nz", CNH: "cn", CNY: "cn", MXN: "mx", SGD: "sg", HKD: "hk", INR: "in", KRW: "kr", ZAR: "za", TRY: "tr", BRL: "br", SEK: "se", NOK: "no" };
 
 /**
- * An image for a market's asset. Stocks use Coinbase's token images, as the Stocks page does; common crypto uses
+ * An image for a market's asset. Stocks use the xStocks token images, as the Stocks page does; common crypto uses
  * the app's own logos, then a public icon set; currencies use flags. Anything else, or a broken link, shows initials.
+ * Pacifica's thousand-unit markets ("kPEPE") and xStock symbols ("NVDAx") fold to the plain asset.
  */
 export function useAssetImage(): (base: string, assetClass?: PerpAssetClass | "stock" | "usdc") => string | null {
   const stocks = useStocks();
   const stockImages = new Map((stocks.data?.stocks ?? []).map((s) => [s.ticker.toUpperCase(), s.imageUrl]));
   return (base, assetClass) => {
-    const sym = base.replace(/c$/, "").toUpperCase();
+    const sym = base.replace(/^k(?=[A-Z])/, "").replace(/[cx]$/, "").toUpperCase();
     const lower = sym.toLowerCase();
     if (assetClass === "usdc" || sym === "USDC") return localUrl("usdc");
     const stock = stockImages.get(sym) ?? stockImages.get(base.toUpperCase());

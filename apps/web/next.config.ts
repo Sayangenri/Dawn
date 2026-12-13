@@ -1,6 +1,6 @@
 import type { NextConfig } from "next";
 
-const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4100";
 const apiWs = apiUrl.replace(/^http/, "ws");
 
 // Report-only until it has been exercised against a live Privy login, since a wrong directive here
@@ -12,21 +12,21 @@ const csp = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "font-src 'self'",
-  `connect-src 'self' ${apiUrl} ${apiWs} https://auth.privy.io wss://relay.walletconnect.com wss://relay.walletconnect.org https://explorer-api.walletconnect.com https://*.rpc.privy.systems https://rpc.mainnet.arc.io https://mainnet.base.org ${solanaRpc} ${solanaRpc.replace(/^http/, "ws")}`,
+  `connect-src 'self' ${apiUrl} ${apiWs} https://auth.privy.io wss://relay.walletconnect.com wss://relay.walletconnect.org https://explorer-api.walletconnect.com https://*.rpc.privy.systems https://mainnet.base.org ${solanaRpc} ${solanaRpc.replace(/^http/, "ws")}`,
   "frame-src https://auth.privy.io https://verify.walletconnect.com https://verify.walletconnect.org https://challenges.cloudflare.com",
   "child-src https://auth.privy.io https://verify.walletconnect.com https://verify.walletconnect.org",
   "worker-src 'self'",
   "manifest-src 'self'",
   "base-uri 'self'",
   "form-action 'self'",
-  "frame-ancestors 'self' http://localhost:3000 https://frontrun.onrender.com https://tryfrontrun.xyz https://auth.privy.io",
+  `frame-ancestors 'self' http://localhost:3100 ${process.env.NEXT_PUBLIC_APP_URL ?? "https://firstlight.onrender.com"} https://auth.privy.io`,
 ].join("; ");
 
 const config: NextConfig = {
   // Dev server only: let the site open on 127.0.0.1 as well as localhost. Next blocks its dev-only
   // requests from any other host, which leaves the page blank. Has no effect on production builds.
   allowedDevOrigins: ["127.0.0.1"],
-  transpilePackages: ["@frontrun/core"],
+  transpilePackages: ["@firstlight/core"],
   poweredByHeader: false,
   async headers() {
     return [

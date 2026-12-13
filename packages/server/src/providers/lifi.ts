@@ -1,4 +1,4 @@
-import { ARC_USDC, CHAINS, D, GUARDRAILS, fromBaseUnits, toBaseUnits, type ExecStep } from "@frontrun/core";
+import { HOME_CHAIN, HOME_USDC, HOME_USDC_DECIMALS, CHAINS, D, GUARDRAILS, fromBaseUnits, toBaseUnits, type ExecStep } from "@firstlight/core";
 import { env } from "../env";
 import { fetchJson } from "../http";
 import { encodeApprove, erc20Decimals } from "../onchain";
@@ -30,7 +30,7 @@ function headers(): Record<string, string> {
 }
 
 async function amountAndDecimals(req: RouteRequest): Promise<string> {
-  if (req.side === "buy") return toBaseUnits(req.usdcIn!, CHAINS.arc.usdcDecimals).toString();
+  if (req.side === "buy") return toBaseUnits(req.usdcIn!, HOME_USDC_DECIMALS).toString();
   const decimals = req.decimals ?? (CHAINS[req.chain].type === "evm" ? await erc20Decimals(req.chain, req.address) : 9);
   return toBaseUnits(req.qtyIn!, decimals).toString();
 }
@@ -39,19 +39,19 @@ export const lifiProvider: RouteProvider = {
   id: "lifi",
   // Off: Flash covers these routes itself now, directly or in two steps. Trades already placed still report through status().
   enabled: () => false,
-  // Only a fallback for cross-chain. Arc same-chain races Uniswap against Flash.
+  // Only a fallback for cross-chain. Solana same-chain races Jupiter against Flash.
   supports: (req) => isCrossChain(req),
 
   async quote(req, signal) {
     const started = Date.now();
     const source = spentChain(req);
-    const dest = req.side === "buy" ? req.chain : "arc";
+    const dest = req.side === "buy" ? req.chain : HOME_CHAIN;
     const fromAmount = await amountAndDecimals(req);
     const params = new URLSearchParams({
       fromChain: String(CHAINS[source].lifiId),
       toChain: String(CHAINS[dest].lifiId),
-      fromToken: req.side === "buy" ? ARC_USDC : req.address,
-      toToken: req.side === "buy" ? req.address : ARC_USDC,
+      fromToken: req.side === "buy" ? HOME_USDC : req.address,
+      toToken: req.side === "buy" ? req.address : HOME_USDC,
       fromAmount,
       fromAddress: recipientOn(req, source),
       toAddress: recipientOn(req, dest),
@@ -79,7 +79,7 @@ export const lifiProvider: RouteProvider = {
       recommendedSlippage: GUARDRAILS.crossChainSlippage,
       crossChain: true,
       needsSetup: true,
-      sponsoredSetup: source !== "arc" && CHAINS[source].privySponsored,
+      sponsoredSetup: source === "solana" ? !!env().GAS_TOPUP_SOLANA_PRIVATE_KEY : CHAINS[source].privySponsored,
       latencyMs: Date.now() - started,
       raw,
     } satisfies ProviderQuote;
@@ -99,7 +99,7 @@ export const lifiProvider: RouteProvider = {
       return { steps: [{ id: "bridge", kind: "svm_tx", chain: "solana", label: "Send", transactionBase64: tx.data, broadcast: true, sponsor: true }] };
     }
 
-    const spentToken = req.side === "buy" ? ARC_USDC : req.address;
+    const spentToken = req.side === "buy" ? HOME_USDC : req.address;
     if (raw.estimate.approvalAddress && !completedStep(ctx, "approve")) {
       const fromAmount = await amountAndDecimals(req);
       const step: ExecStep = {
@@ -116,7 +116,7 @@ export const lifiProvider: RouteProvider = {
     }
     if (!tx.to) throw new Error("LI.FI returned no transaction target.");
     return {
-      steps: [{ id: "bridge", kind: "evm_tx", chain: source, label: "Send", to: tx.to, data: tx.data, value: tx.value, sponsor: source !== "arc", waitForReceipt: false }],
+      steps: [{ id: "bridge", kind: "evm_tx", chain: source, label: "Send", to: tx.to, data: tx.data, value: tx.value, sponsor: true, waitForReceipt: false }],
     };
   },
 
@@ -124,7 +124,7 @@ export const lifiProvider: RouteProvider = {
     if (!input.srcTx) return { status: "failed", error: "No transaction" };
     const req = input.request;
     const source = spentChain(req);
-    const dest = req.side === "buy" ? req.chain : "arc";
+    const dest = req.side === "buy" ? req.chain : HOME_CHAIN;
     const params = new URLSearchParams({
       txHash: input.srcTx,
       fromChain: String(CHAINS[source].lifiId),

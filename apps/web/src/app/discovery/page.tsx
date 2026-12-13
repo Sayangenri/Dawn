@@ -1,6 +1,6 @@
 "use client";
 
-import { HOME_CHAIN, formatPct, type ChainKey, type TokenListItem } from "@frontrun/core";
+import { HOME_CHAIN, formatPct, type ChainKey, type TokenListItem } from "@firstlight/core";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { TelegramLogo, XLogo } from "@/components/brand";
@@ -44,7 +44,7 @@ function Landing({ items }: { items: TokenListItem[] }) {
           Any token. One USDC balance. Every thesis from someone who actually holds.
         </h1>
         <p className="mt-2 max-w-md text-muted">
-          Buy on 8 chains from your balance on Base in one tap. Every thesis shows the author&apos;s real position and whether they were right.
+          Solana first, with tokens on 8 more chains a tap away, all from one USDC balance that settles on Solana. Every thesis shows the author&apos;s real position and whether they were right.
         </p>
         <Button onClick={login} className="mt-4 w-full md:w-auto md:px-8">
           {mode === "dev" ? "Sign in (dev mode)" : "Sign in with Google"}

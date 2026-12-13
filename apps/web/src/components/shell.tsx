@@ -1,6 +1,6 @@
 "use client";
 
-import { APP_NAME, D, formatUsd } from "@frontrun/core";
+import { APP_NAME, D, formatUsd } from "@firstlight/core";
 import { Wordmark } from "./brand";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
@@ -11,7 +11,6 @@ import { useAuth } from "@/lib/auth";
 import { useBalance, useConfig, useMe } from "@/lib/hooks";
 import { Avatar } from "./ui";
 import { Footer } from "./footer";
-import { ArcMoveBanner } from "./arc-move";
 import { TermsGate } from "./terms-gate";
 
 type IconName = "trending" | "perps" | "search" | "portfolio" | "profile" | "bell" | "analytics" | "agents" | "trophy";
@@ -250,7 +249,7 @@ function InstallHint() {
   useEffect(() => {
     let dismissed = false;
     try {
-      dismissed = localStorage.getItem("frontrun.installDismissed") === "1";
+      dismissed = localStorage.getItem("firstlight.installDismissed") === "1";
     } catch {
       // Private mode: fall through and show the hint.
     }
@@ -269,7 +268,7 @@ function InstallHint() {
     setAndroidEvent(null);
     setIosHint(false);
     try {
-      localStorage.setItem("frontrun.installDismissed", "1");
+      localStorage.setItem("firstlight.installDismissed", "1");
     } catch {
       // Nothing to do: it just shows again next visit.
     }
@@ -305,7 +304,6 @@ export function AppShell({ children }: { children: ReactNode }) {
       <TabBar />
       <TopBar />
       <PaperBanner />
-      <ArcMoveBanner />
       <InstallHint />
       <main className={`mx-auto max-w-5xl pb-[calc(env(safe-area-inset-bottom)+72px)] md:pb-12 ${wideHome ? "lg:max-w-none lg:pb-0" : ""}`}>
         {children}

@@ -1,6 +1,6 @@
 "use client";
 
-import { timeAgo, type NotificationView, type TradeView } from "@frontrun/core";
+import { timeAgo, type NotificationView, type TradeView } from "@firstlight/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useEffect, useState } from "react";

@@ -2,8 +2,7 @@ import {
   D,
   LEADERBOARD_MIN_RESOLVED,
   PROOF_CHAIN,
-  REPUTATION_REGISTRY_ARC,
-  REPUTATION_REGISTRY_BASE,
+  isSolanaAddress,
   perpPositionStats,
   reputationScore,
   type ClosedPositionStats,
@@ -13,10 +12,9 @@ import {
   type LeaderboardVersus,
   type Reputation,
   type ReputationComponents,
-  type ReputationView, type ChainKey } from "@frontrun/core";
+  type ReputationView, type ChainKey } from "@firstlight/core";
 import { and, asc, desc, eq, gt, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
-import { parseAbi, type Address } from "viem";
-import { isThesisSpecificFailure, relayerEnabled, relayerWrite } from "./anchoring";
+import { MEMO_PREFIX, isThesisSpecificFailure, relayerAddress, relayerEnabled, writeOnce } from "./anchoring";
 import { db, schema } from "./db/client";
 import { env } from "./env";
 import { logger } from "./logger";
@@ -24,17 +22,9 @@ import { isPaperMode } from "./trading/service";
 import { toSummary } from "./users";
 
 /**
- * Turns closed positions, spot and perps, into one score, and writes it to Arc per wallet, so any other app or contract can
- * read a trader's record without asking us.
+ * Turns closed positions, spot and perps, into one score, and writes it on Solana per wallet as a memo, so any
+ * other app can read a trader's record without asking us.
  */
-export const REPUTATION_REGISTRY_ABI = parseAbi([
-  "error NotRelayer()",
-  "error ZeroAddress()",
-  "error ScoreOutOfRange()",
-  "function attest(address wallet, uint16 score, uint16 winRateBps, int32 avgReturnBps, uint16 avgDrawdownBps, uint32 avgHoldSeconds, uint16 feeBps, uint32 closedPositions)",
-  "function scoreOf(address wallet) view returns (uint16 score, uint64 attestedAt)",
-]);
-
 type ScoreRow = typeof schema.reputationScores.$inferSelect;
 
 const MAX_ATTEMPTS = 5;
@@ -45,9 +35,13 @@ function toBps(pct: number, max: number, min = 0): number {
   return Math.min(Math.max(Math.round(pct * 100), min), max);
 }
 
-export function attestArgs(wallet: string, r: Pick<ScoreRow, "score" | "winRatePct" | "avgReturnPct" | "avgDrawdownPct" | "avgHoldSeconds" | "feePct" | "closed">) {
+/** A score as a memo, in fixed field order: wallet, score, win rate, average return, drawdown, hold time, fees, closed count. */
+export function reputationMemo(wallet: string, r: Pick<ScoreRow, "score" | "winRatePct" | "avgReturnPct" | "avgDrawdownPct" | "avgHoldSeconds" | "feePct" | "closed">): string {
   return [
-    wallet as Address,
+    MEMO_PREFIX,
+    "reputation",
+    "v1",
+    wallet,
     r.score,
     toBps(r.winRatePct, UINT16_MAX),
     toBps(r.avgReturnPct, INT32_MAX, -INT32_MAX),
@@ -55,7 +49,7 @@ export function attestArgs(wallet: string, r: Pick<ScoreRow, "score" | "winRateP
     Math.min(Math.max(r.avgHoldSeconds, 0), 4_294_967_295),
     toBps(r.feePct, UINT16_MAX),
     r.closed,
-  ] as const;
+  ].join(":");
 }
 
 /**
@@ -244,11 +238,12 @@ function toReputation(row: ScoreRow): Reputation {
   };
 }
 
-function toView(row: ScoreRow, wallet: string | null): ReputationView {
+function toView(row: ScoreRow, wallet: string | null, relayer: string | null): ReputationView {
   return {
     ...toReputation(row),
     wallet,
-    registry: row.attestChain === "arc" ? REPUTATION_REGISTRY_ARC : REPUTATION_REGISTRY_BASE,
+    // Scores are memos from the relayer, so its address is where to read them.
+    registry: relayer ?? "",
     attestChain: row.attestChain as ChainKey,
     attestTx: row.attestTx,
     attestedAt: row.attestedAt?.toISOString() ?? null,
@@ -259,20 +254,29 @@ function toView(row: ScoreRow, wallet: string | null): ReputationView {
 export async function reputationOf(userId: string): Promise<ReputationView | null> {
   const row = await db().query.reputationScores.findFirst({ where: eq(schema.reputationScores.userId, userId) });
   if (!row) return null;
-  const wallet = await db().query.wallets.findFirst({ where: and(eq(schema.wallets.userId, userId), eq(schema.wallets.chainType, "evm"), eq(schema.wallets.isEmbedded, true)) });
-  return toView(row, wallet?.address ?? null);
+  const [wallet, relayer] = await Promise.all([
+    db().query.wallets.findFirst({ where: and(eq(schema.wallets.userId, userId), eq(schema.wallets.chainType, "solana"), eq(schema.wallets.isEmbedded, true)) }),
+    relayerAddress(),
+  ]);
+  return toView(row, wallet?.address ?? null, relayer);
 }
 
-/** For any app or bot: a wallet's score, with no account needed. */
+/** For any app or bot: a wallet's score, with no account needed. Takes the Solana wallet, or the EVM one. */
 export async function reputationByWallet(wallet: string): Promise<(ReputationView & { username: string }) | null> {
+  // Base58 is case-sensitive; EVM addresses aren't.
+  const match = isSolanaAddress(wallet)
+    ? and(eq(schema.wallets.address, wallet), eq(schema.wallets.chainType, "solana"))
+    : and(sql`lower(${schema.wallets.address}) = ${wallet.toLowerCase()}`, eq(schema.wallets.chainType, "evm"));
   const [row] = await db()
     .select({ score: schema.reputationScores, username: schema.users.username, address: schema.wallets.address })
     .from(schema.wallets)
     .innerJoin(schema.users, eq(schema.users.id, schema.wallets.userId))
     .innerJoin(schema.reputationScores, eq(schema.reputationScores.userId, schema.wallets.userId))
-    .where(and(sql`lower(${schema.wallets.address}) = ${wallet.toLowerCase()}`, eq(schema.wallets.chainType, "evm"), eq(schema.users.isBanned, false)))
+    .where(and(match, eq(schema.users.isBanned, false)))
     .limit(1);
-  return row ? { ...toView(row.score, row.address), username: row.username } : null;
+  if (!row) return null;
+  const solana = await db().query.wallets.findFirst({ where: and(eq(schema.wallets.userId, row.score.userId), eq(schema.wallets.chainType, "solana"), eq(schema.wallets.isEmbedded, true)) });
+  return { ...toView(row.score, solana?.address ?? row.address, await relayerAddress()), username: row.username };
 }
 
 export async function scoresFor(userIds: string[]): Promise<Map<string, number>> {
@@ -381,13 +385,13 @@ async function humansVersusAgents(): Promise<LeaderboardVersus> {
   return { humans: group(false), agents: group(true) };
 }
 
-/** Worker: writes changed scores to Arc, one at a time since they share the relayer's nonce. */
+/** Worker: writes changed scores on-chain, one at a time. */
 export async function publishReputation(limit = 5): Promise<number> {
-  if (!REPUTATION_REGISTRY_BASE || !relayerEnabled() || isPaperMode()) return 0;
+  if (!relayerEnabled() || isPaperMode()) return 0;
   const rows = await db()
     .select({ score: schema.reputationScores, wallet: schema.wallets.address })
     .from(schema.reputationScores)
-    .innerJoin(schema.wallets, and(eq(schema.wallets.userId, schema.reputationScores.userId), eq(schema.wallets.chainType, "evm"), eq(schema.wallets.isEmbedded, true)))
+    .innerJoin(schema.wallets, and(eq(schema.wallets.userId, schema.reputationScores.userId), eq(schema.wallets.chainType, "solana"), eq(schema.wallets.isEmbedded, true)))
     .where(
       and(
         lt(schema.reputationScores.attestAttempts, MAX_ATTEMPTS),
@@ -395,7 +399,7 @@ export async function publishReputation(limit = 5): Promise<number> {
           isNull(schema.reputationScores.attestedScore),
           sql`${schema.reputationScores.attestedScore} <> ${schema.reputationScores.score}`,
           sql`${schema.reputationScores.attestedClosed} <> ${schema.reputationScores.closed}`,
-          // A score last written on another chain, like Arc before the move, is written again where readers now look.
+          // A score last written on another chain is written again where readers now look.
           sql`${schema.reputationScores.attestChain} <> ${PROOF_CHAIN}`,
         ),
       ),
@@ -404,7 +408,7 @@ export async function publishReputation(limit = 5): Promise<number> {
     .limit(limit);
   for (const { score, wallet } of rows) {
     try {
-      const txHash = await relayerWrite({ address: REPUTATION_REGISTRY_BASE as Address, abi: REPUTATION_REGISTRY_ABI, functionName: "attest", args: attestArgs(wallet, score) });
+      const txHash = await writeOnce(reputationMemo(wallet, score));
       await db()
         .update(schema.reputationScores)
         .set({ attestedScore: score.score, attestedClosed: score.closed, attestTx: txHash, attestedAt: new Date(), attestAttempts: 0, attestChain: PROOF_CHAIN })

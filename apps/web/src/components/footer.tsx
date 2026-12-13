@@ -1,11 +1,14 @@
 "use client";
 
-import { formatPct, formatPrice, type TokenListItem } from "@frontrun/core";
+import { formatPct, formatPrice, type TokenListItem } from "@firstlight/core";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { api } from "@/lib/api";
 import { XLogo } from "./brand";
 import { TokenIcon } from "./ui";
+
+/** The brand's X account, once there is one. Unset hides the link rather than pointing somewhere stale. */
+const X_URL = process.env.NEXT_PUBLIC_X_URL;
 
 /** A persistent status bar: a live price ticker on one side, system status, legal and socials on the other.
  *  Desktop only — the phone already has the bottom tab bar. */
@@ -62,15 +65,11 @@ export function Footer() {
           <Link href="/legal/risk" className="hover:text-ink">
             Risk
           </Link>
-          <a
-            href="https://x.com/tryfrontrun"
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label="frontrun on X"
-            className="flex items-center text-muted hover:text-ink"
-          >
-            <XLogo size={15} />
-          </a>
+          {X_URL && (
+            <a href={X_URL} target="_blank" rel="noopener noreferrer" aria-label="Firstlight on X" className="flex items-center text-muted hover:text-ink">
+              <XLogo size={15} />
+            </a>
+          )}
         </div>
       </div>
     </footer>

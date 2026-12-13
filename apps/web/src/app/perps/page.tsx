@@ -1,6 +1,6 @@
 "use client";
 
-import { formatPrice, type PerpAssetClass } from "@frontrun/core";
+import { formatPrice, type PerpAssetClass } from "@firstlight/core";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
@@ -8,6 +8,7 @@ import { DesksSwitch } from "@/components/lending";
 import {
   ASSET_LABELS,
   MarketHours,
+  PerpAccountCard,
   PerpPositions,
   compactUsd,
 } from "@/components/perps";
@@ -54,9 +55,10 @@ export default function PerpsPage() {
       <div className="px-4 pb-8">
         <DesksSwitch current="perps" />
         <p className="mb-4 text-sm text-muted">
-          Long or short stocks, crypto, FX and metals with leverage. Settled in
-          USDC on Base through Veranta.
+          Long or short stocks, crypto, FX and metals with leverage, around the
+          clock. Margined in USDC on Solana through Pacifica.
         </p>
+        {status === "in" && <PerpAccountCard />}
         {status === "in" && (
           <Segmented
             className="mb-4"
@@ -101,8 +103,8 @@ export default function PerpsPage() {
                 </div>
                 {markets.data!.items.map((m) => (
                   <Link
-                    key={m.pairIndex}
-                    href={`/perps/${m.pairIndex}`}
+                    key={m.symbol}
+                    href={`/perps/${encodeURIComponent(m.symbol)}`}
                     className="grid grid-cols-[1fr_auto_auto] items-center gap-3 py-3 hover:bg-surface"
                   >
                     <div className="flex min-w-0 items-center gap-3">

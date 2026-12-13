@@ -1,6 +1,6 @@
-import { ARC_USDC, FLASH_ALLOWANCE_ARC, HOME_USDC, TWO_STEP_CONNECTORS, UNISWAP_ARC, type BasketToken } from "@frontrun/core";
+import { CHAINS, FLASH_ALLOWANCE, HOME_USDC, TWO_STEP_CONNECTORS, type BasketToken } from "@firstlight/core";
 import { mixBasket } from "../src/market/basket";
-import { encodeFunctionData, erc20Abi, encodeAbiParameters, keccak256, toHex } from "viem";
+import { encodeFunctionData, erc20Abi } from "viem";
 import { describe, expect, it, vi } from "vitest";
 
 vi.hoisted(() => {
@@ -8,8 +8,8 @@ vi.hoisted(() => {
   process.env.REDIS_URL ??= "redis://localhost:6379/15";
 });
 
-import { BaseError, ContractFunctionRevertedError, HttpRequestError } from "viem";
-import { THESIS_REGISTRY_ABI, anchorArgs, canonicalThesis, isThesisSpecificFailure, thesisHash } from "../src/anchoring";
+import { canonicalThesis, isThesisSpecificFailure, thesisHash, thesisMemo } from "../src/anchoring";
+import { SolanaRpcError } from "../src/solana";
 import { closeDb, db } from "../src/db/client";
 import { appOrigins, assertSafeForProduction, resetEnvForTests, type Env } from "../src/env";
 import { fillBuckets } from "../src/stats";
@@ -18,7 +18,6 @@ import { pickWinner } from "../src/routing/engine";
 import type { ProviderQuote } from "../src/providers/types";
 import { gaslessEnabled, sponsorshipConfigured } from "../src/trading/sponsor";
 import { pairToSnapshot, bestSnapshot, type DexPair } from "../src/market/dexscreener";
-import { parseSwapReceipt } from "../src/onchain";
 import { assertApprovalMatches, assertOrderMatches, buildFlashParams, firstLegRequest, flashStatusToUpdate, isNoBridgeRoute, secondLegRequest } from "../src/providers/flash";
 import { providersFor } from "../src/providers";
 import { isCrossChain, spentChain } from "../src/providers/types";
@@ -26,133 +25,25 @@ import { lifiStatusToUpdate } from "../src/providers/lifi";
 import { friendlyFailure } from "../src/trading/service";
 import { isSponsorshipOff, needsSol } from "../src/trading/signer";
 import { paperFill, syntheticQuote } from "../src/providers/paper";
-import { assertSwapMatches } from "../src/providers/uniswap";
 import type { RouteRequest } from "../src/providers/types";
 import { HttpError, RateLimiter, settleWithinWindow } from "../src/http";
 import { withinTolerance } from "../src/routing/engine";
+import type { Blockhash } from "@solana/kit";
 
 const WALLET = "0xf4f0f84e00000000000000000000000000000001";
 const TOKEN = "0xbc43ce8dec648ea298c4275559b81d6261c90b67";
-const POOL = "0x162df51c504e7b8321e07387932f333d9be16a72";
-const SYSTEM_EMITTER = "0xffffFFFfFFffffffffffffffFfFFFfffFFFfFFfE";
-
-const transferTopic = keccak256(toHex("Transfer(address,address,uint256)"));
-const padAddress = (a: string) => `0x${a.slice(2).padStart(64, "0").toLowerCase()}` as `0x${string}`;
-function transferLog(emitter: string, from: string, to: string, value: bigint) {
-  return {
-    address: emitter as `0x${string}`,
-    topics: [transferTopic, padAddress(from), padAddress(to)] as [`0x${string}`, `0x${string}`, `0x${string}`],
-    data: encodeAbiParameters([{ type: "uint256" }], [value]),
-    blockNumber: 1n,
-    blockHash: "0x00" as `0x${string}`,
-    transactionHash: "0x00" as `0x${string}`,
-    transactionIndex: 0,
-    logIndex: 0,
-    removed: false,
-  };
-}
-
-describe("Arc receipt parsing", () => {
-  // Same shape as a real Arc swap receipt: every USDC move logs twice, from the system emitter at
-  // 18 decimals and from the ERC-20 contract at 6.
-  const receipt = {
-    gasUsed: 400_000n,
-    effectiveGasPrice: 20_000_000_000n,
-    logs: [
-      transferLog(SYSTEM_EMITTER, WALLET, POOL, 10_964_457_000_000_000_000n),
-      transferLog(ARC_USDC, WALLET, POOL, 10_964_457n),
-      transferLog(TOKEN, POOL, WALLET, 6_563_581_842_727_636_426_389n),
-    ],
-  };
-
-  it("counts each USDC move once, in 6 decimals", () => {
-    const fill = parseSwapReceipt(receipt, WALLET, ARC_USDC, TOKEN);
-    expect(fill.amountIn).toBe(10_964_457n);
-    expect(fill.amountOut).toBe(6_563_581_842_727_636_426_389n);
-  });
-
-  it("reports gas in native 18-decimal units", () => {
-    expect(parseSwapReceipt(receipt, WALLET, ARC_USDC, TOKEN).gasNative).toBe(8_000_000_000_000_000n);
-  });
-
-  it("works for the sell direction", () => {
-    const sell = {
-      ...receipt,
-      logs: [
-        transferLog(TOKEN, WALLET, POOL, 500n),
-        transferLog(SYSTEM_EMITTER, POOL, WALLET, 7_000_000_000_000_000_000n),
-        transferLog(ARC_USDC, POOL, WALLET, 7_000_000n),
-      ],
-    };
-    const fill = parseSwapReceipt(sell, WALLET, TOKEN, ARC_USDC);
-    expect(fill.amountIn).toBe(500n);
-    expect(fill.amountOut).toBe(7_000_000n);
-  });
-
-  it("reads a native USDC buy, which only the system emitter logs", () => {
-    // How Uniswap really takes USDC on Arc: paid as value, so the ERC-20 contract logs nothing.
-    const native = {
-      ...receipt,
-      logs: [
-        transferLog(SYSTEM_EMITTER, WALLET, POOL, 1_000_000_000_000_000_000n),
-        transferLog(TOKEN, POOL, WALLET, 400_000_000_000_000n),
-      ],
-    };
-    const fill = parseSwapReceipt(native, WALLET, ARC_USDC, TOKEN);
-    expect(fill.amountIn).toBe(1_000_000n);
-    expect(fill.amountOut).toBe(400_000_000_000_000n);
-  });
-
-  it("reads USDC received as native on a sell", () => {
-    const native = {
-      ...receipt,
-      logs: [transferLog(TOKEN, WALLET, POOL, 500n), transferLog(SYSTEM_EMITTER, POOL, WALLET, 2_500_000_000_000_000_000n)],
-    };
-    const fill = parseSwapReceipt(native, WALLET, TOKEN, ARC_USDC);
-    expect(fill.amountIn).toBe(500n);
-    expect(fill.amountOut).toBe(2_500_000n);
-  });
-
-  it("nets off a router refund, so unused value doesn't count as spent", () => {
-    const refund = {
-      ...receipt,
-      logs: [
-        transferLog(SYSTEM_EMITTER, WALLET, POOL, 2_000_000_000_000_000_000n),
-        transferLog(SYSTEM_EMITTER, POOL, WALLET, 500_000_000_000_000_000n),
-        transferLog(TOKEN, POOL, WALLET, 9n),
-      ],
-    };
-    expect(parseSwapReceipt(refund, WALLET, ARC_USDC, TOKEN).amountIn).toBe(1_500_000n);
-  });
-
-  it("doesn't charge the user for gas a paymaster paid", () => {
-    const own = parseSwapReceipt({ ...receipt, from: WALLET, logs: [] }, WALLET, ARC_USDC, TOKEN);
-    expect(own.gasNative).toBe(receipt.gasUsed * receipt.effectiveGasPrice);
-    const sponsored = parseSwapReceipt({ ...receipt, from: POOL, logs: [] }, WALLET, ARC_USDC, TOKEN);
-    expect(sponsored.gasNative).toBe(0n);
-  });
-
-  it("doesn't count gas as money spent", () => {
-    expect(parseSwapReceipt({ ...receipt, logs: [] }, WALLET, ARC_USDC, TOKEN).amountIn).toBe(0n);
-  });
-
-  it("ignores other wallets' transfers in the same transaction", () => {
-    const other = "0x00000000000000000000000000000000000000aa";
-    const fill = parseSwapReceipt({ ...receipt, logs: [transferLog(ARC_USDC, other, POOL, 99n)] }, WALLET, ARC_USDC, TOKEN);
-    expect(fill.amountIn).toBe(0n);
-  });
-});
-
+const BASE_USDC = CHAINS.base.usdc!;
 const flashTyped = (overrides: Record<string, unknown> = {}, domain: Record<string, unknown> = {}) =>
   JSON.stringify({
-    domain: { name: "DefinitiveFlashAllowance", version: "1", chainId: "5042", verifyingContract: FLASH_ALLOWANCE_ARC, ...domain },
+    domain: { name: "DefinitiveFlashAllowance", version: "1", chainId: "8453", verifyingContract: FLASH_ALLOWANCE, ...domain },
     primaryType: "FlashOrder",
     types: {},
-    message: { swapper: WALLET, fromToken: ARC_USDC, fromAmount: "5000000", recipient: "0xB41d6e009562B91CaaCE7373f2E481386519e7d9", ...overrides },
+    message: { swapper: WALLET, fromToken: TOKEN, fromAmount: "5000000", recipient: "0xB41d6e009562B91CaaCE7373f2E481386519e7d9", ...overrides },
   });
 
 describe("Flash signing checks", () => {
-  const expected = { funder: WALLET, spentToken: ARC_USDC, fromAmount: 5_000_000n, chainId: 5042 };
+  // Selling a token bought on Base back to Solana USDC: the EVM wallet signs a FlashOrder on Base.
+  const expected = { funder: WALLET, spentToken: TOKEN, fromAmount: 5_000_000n, chainId: 8453 };
 
   it("accepts a payload that matches the quote", () => {
     expect(() => assertOrderMatches(flashTyped(), expected)).not.toThrow();
@@ -164,9 +55,9 @@ describe("Flash signing checks", () => {
 
   it.each([
     ["wrong wallet", { swapper: "0x000000000000000000000000000000000000dEaD" }, {}],
-    ["wrong token", { fromToken: TOKEN }, {}],
+    ["wrong token", { fromToken: BASE_USDC }, {}],
     ["inflated amount", { fromAmount: "5000001" }, {}],
-    ["wrong chain", {}, { chainId: "8453" }],
+    ["wrong chain", {}, { chainId: "42161" }],
     ["wrong domain", {}, { name: "SomethingElse" }],
   ])("refuses to sign with %s", (_name, message, domain) => {
     expect(() => assertOrderMatches(flashTyped(message, domain), expected)).toThrow(/Refusing to sign/);
@@ -176,25 +67,26 @@ describe("Flash signing checks", () => {
     encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [spender as `0x${string}`, 2n ** 256n - 1n] });
 
   it("accepts an approval to the known spender", () => {
-    expect(() => assertApprovalMatches({ to: ARC_USDC, data: approveData(FLASH_ALLOWANCE_ARC) }, ARC_USDC, [FLASH_ALLOWANCE_ARC])).not.toThrow();
+    expect(() => assertApprovalMatches({ to: TOKEN, data: approveData(FLASH_ALLOWANCE) }, TOKEN, [FLASH_ALLOWANCE])).not.toThrow();
   });
 
   it("refuses an approval to an unknown spender", () => {
     expect(() =>
-      assertApprovalMatches({ to: ARC_USDC, data: approveData("0x000000000000000000000000000000000000dEaD") }, ARC_USDC, [FLASH_ALLOWANCE_ARC]),
+      assertApprovalMatches({ to: TOKEN, data: approveData("0x000000000000000000000000000000000000dEaD") }, TOKEN, [FLASH_ALLOWANCE]),
     ).toThrow(/unknown spender/);
   });
 
   it("refuses an approval of the wrong token", () => {
-    expect(() => assertApprovalMatches({ to: TOKEN, data: approveData(FLASH_ALLOWANCE_ARC) }, ARC_USDC, [FLASH_ALLOWANCE_ARC])).toThrow(/wrong token/);
+    expect(() => assertApprovalMatches({ to: BASE_USDC, data: approveData(FLASH_ALLOWANCE) }, TOKEN, [FLASH_ALLOWANCE])).toThrow(/wrong token/);
   });
 
   it("refuses a transfer dressed up as setup", () => {
     const data = encodeFunctionData({ abi: erc20Abi, functionName: "transfer", args: [WALLET as `0x${string}`, 1n] });
-    expect(() => assertApprovalMatches({ to: ARC_USDC, data }, ARC_USDC, [FLASH_ALLOWANCE_ARC])).toThrow(/isn't an approval/);
+    expect(() => assertApprovalMatches({ to: TOKEN, data }, TOKEN, [FLASH_ALLOWANCE])).toThrow(/isn't an approval/);
   });
 });
 
+const SOL_WALLET = "AX262Th9tP2jjm6sUC74GQMvTRCkZe2iaKHwzAGMgAvo";
 const baseReq: RouteRequest = {
   side: "buy",
   chain: "base",
@@ -202,37 +94,29 @@ const baseReq: RouteRequest = {
   decimals: 18,
   usdcIn: "25",
   evmAddress: WALLET,
-  solanaAddress: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+  solanaAddress: SOL_WALLET,
   priceUsd: "2",
   notionalUsd: "25",
 };
 
 describe("Flash request building", () => {
-  it("spends home USDC on a cross-chain buy and pins the recipient to the user", () => {
+  it("spends Solana USDC on a buy elsewhere, from the Solana wallet, and lands it in the EVM wallet", () => {
     const p = buildFlashParams({ ...baseReq, chain: "arbitrum" }, 0);
-    expect(p).toMatchObject({ targetChain: "arbitrum", contraChain: "base", contraAsset: HOME_USDC, side: "buy", qty: "25", funderAddress: WALLET, recipientAddress: WALLET });
+    expect(p).toMatchObject({ targetChain: "arbitrum", contraChain: "solana", contraAsset: HOME_USDC, side: "buy", qty: "25", funderAddress: SOL_WALLET, recipientAddress: WALLET });
     expect(p.maxSlippage).toBe("0.2");
     expect(p.maxPriceImpact).toBe("0.5");
   });
 
-  it("sends Solana buys to the Solana wallet", () => {
-    const p = buildFlashParams({ ...baseReq, chain: "solana" }, 0);
-    expect(p.funderAddress).toBe(WALLET);
-    expect(p.recipientAddress).toBe(baseReq.solanaAddress);
+  it("sells from the EVM wallet and settles back to Solana USDC in the Solana wallet", () => {
+    const p = buildFlashParams({ ...baseReq, side: "sell", usdcIn: undefined, qtyIn: "100" }, 0);
+    expect(p).toMatchObject({ targetChain: "base", contraChain: "solana", contraAsset: HOME_USDC, side: "sell", qty: "100", funderAddress: WALLET, recipientAddress: SOL_WALLET });
   });
 
-  it("funds Solana sells from the Solana wallet and returns USDC home", () => {
-    const p = buildFlashParams({ ...baseReq, chain: "solana", side: "sell", usdcIn: undefined, qtyIn: "100" }, 0);
-    expect(p.funderAddress).toBe(baseReq.solanaAddress);
-    expect(p.recipientAddress).toBe(WALLET);
-    expect(p.qty).toBe("100");
-  });
-
-  it("uses 1% slippage same-chain and no recipient", () => {
-    const p = buildFlashParams({ ...baseReq, chain: "base" }, 0);
-    expect(p.maxSlippage).toBe("0.05");
-    expect(p.maxPriceImpact).toBe("0.5");
+  it("keeps a Solana token same-chain: funded by and landing in the Solana wallet, with no recipient", () => {
+    const p = buildFlashParams({ ...baseReq, chain: "solana", address: "So11111111111111111111111111111111111111112", decimals: 9 }, 0);
+    expect(p.funderAddress).toBe(SOL_WALLET);
     expect(p.recipientAddress).toBeUndefined();
+    expect(p.maxSlippage).toBe("0.05");
   });
 
   it("sends the fee only when one is set", () => {
@@ -240,8 +124,8 @@ describe("Flash request building", () => {
     expect(buildFlashParams(baseReq, 50).flashIntegratorFeeBps).toBe("50");
   });
 
-  it("errors clearly when a Solana wallet is missing", () => {
-    expect(() => buildFlashParams({ ...baseReq, chain: "solana", solanaAddress: null }, 0)).toThrow(/no Solana wallet/);
+  it("errors clearly when a Solana wallet is missing, since every trade settles there", () => {
+    expect(() => buildFlashParams({ ...baseReq, solanaAddress: null }, 0)).toThrow(/no Solana wallet/);
   });
 });
 
@@ -325,7 +209,7 @@ describe("DexScreener normalization", () => {
     dexId: "uniswap",
     pairAddress: "0xpool",
     baseToken: { address: TOKEN, name: "Token", symbol: "TKN" },
-    quoteToken: { address: ARC_USDC, name: "USDC", symbol: "USDC" },
+    quoteToken: { address: BASE_USDC, name: "USDC", symbol: "USDC" },
     priceUsd: "2",
     marketCap: 1000,
     liquidity: { usd: 100 },
@@ -335,7 +219,7 @@ describe("DexScreener normalization", () => {
   });
 
   it("doesn't use the pair's price when the token is the quote side", () => {
-    const snap = pairToSnapshot("arc", ARC_USDC, pair({}));
+    const snap = pairToSnapshot("arc", BASE_USDC, pair({}));
     expect(snap.priceUsd).toBeNull();
     expect(snap.marketCapUsd).toBeNull();
     expect(snap.symbol).toBe("USDC");
@@ -362,11 +246,15 @@ describe("production guard", () => {
     PRIVY_APP_ID: "a",
     PRIVY_APP_SECRET: "b",
     FLASH_API_KEY: "c",
+    SOLANA_RPC_URL: "https://mainnet.helius-rpc.com/?api-key=x",
     APP_ORIGIN: "https://app.example.com",
   } as Env;
 
   it("passes a real production config", () => {
     expect(() => assertSafeForProduction(prod)).not.toThrow();
+  });
+  it("refuses to run on Solana's public RPC in production", () => {
+    expect(() => assertSafeForProduction({ ...prod, SOLANA_RPC_URL: undefined })).toThrow(/SOLANA_RPC_URL/);
   });
   it("refuses dev login in production", () => {
     expect(() => assertSafeForProduction({ ...prod, AUTH_MODE: "dev" })).toThrow(/AUTH_MODE=dev/);
@@ -445,31 +333,12 @@ describe("quote race window", () => {
   });
 });
 
-describe("Uniswap swap sanity", () => {
-  const router = UNISWAP_ARC.universalRouter212;
-  it("accepts a native buy whose value is the amount at 18 decimals", () => {
-    expect(() => assertSwapMatches({ to: router, value: "0x0de0b6b3a7640000" }, { amountIn: 1_000_000n, nativeInput: true })).not.toThrow();
-  });
-  it("accepts a token sell with no value", () => {
-    expect(() => assertSwapMatches({ to: router.toLowerCase(), value: "0x0" }, { amountIn: 5n, nativeInput: false })).not.toThrow();
-  });
-  it("refuses a buy that would spend more than quoted", () => {
-    expect(() => assertSwapMatches({ to: router, value: "0x1bc16d674ec80000" }, { amountIn: 1_000_000n, nativeInput: true })).toThrow(/value/);
-  });
-  it("refuses a sell that also sends USDC", () => {
-    expect(() => assertSwapMatches({ to: router, value: "0x1" }, { amountIn: 5n, nativeInput: false })).toThrow(/value/);
-  });
-  it("refuses any other contract", () => {
-    expect(() => assertSwapMatches({ to: WALLET, value: "0x0" }, { amountIn: 5n, nativeInput: false })).toThrow(/Universal Router/);
-  });
-});
-
 describe("thesis anchoring", () => {
   const input = {
     id: "11111111-1111-1111-1111-111111111111",
-    author: "0xFA8864f4CC3DE8e659EF16ee3FcA726408cb186a",
-    chain: "arc",
-    token: TOKEN,
+    author: "AX262Th9tP2jjm6sUC74GQMvTRCkZe2iaKHwzAGMgAvo",
+    chain: "base",
+    token: "0xFA8864f4CC3DE8e659EF16ee3FcA726408cb186a",
     body: "Volume is real",
     priceAtPost: "0.001673000000000000",
     positionUsdAtPost: "24.740000000000000000",
@@ -489,29 +358,24 @@ describe("thesis anchoring", () => {
     expect(thesisHash(canonicalThesis({ ...input, positionUsdAtPost: "2474" }))).not.toBe(base);
   });
 
-  it("treats an address the same in any letter case", () => {
-    expect(canonicalThesis({ ...input, author: input.author.toLowerCase() })).toBe(canonicalThesis(input));
+  it("treats an EVM address the same in any letter case, but keeps Solana addresses exact", () => {
+    expect(canonicalThesis({ ...input, token: input.token.toLowerCase() })).toBe(canonicalThesis(input));
+    expect(canonicalThesis({ ...input, author: input.author.toLowerCase() })).not.toBe(canonicalThesis(input));
   });
 
   it("keeps a thesis's retries through outages, and spends them only on its own failures", () => {
-    const revert = (errorName: string) => {
-      const err = new BaseError("reverted", { cause: new ContractFunctionRevertedError({ abi: THESIS_REGISTRY_ABI, functionName: "anchor", message: errorName }) });
-      const inner = err.walk((e) => e instanceof ContractFunctionRevertedError) as ContractFunctionRevertedError;
-      Object.assign(inner, { data: { errorName, abiItem: {}, args: [] } });
-      return err;
-    };
-    expect(isThesisSpecificFailure(new HttpRequestError({ url: "https://rpc.mainnet.arc.io" }))).toBe(false);
-    expect(isThesisSpecificFailure(new BaseError("insufficient funds for gas"))).toBe(false);
-    expect(isThesisSpecificFailure(revert("NotRelayer"))).toBe(false);
-    expect(isThesisSpecificFailure(revert("ZeroAddress"))).toBe(true);
+    expect(isThesisSpecificFailure(new SolanaRpcError("sendTransaction", "Node is behind"))).toBe(false);
+    expect(isThesisSpecificFailure(new HttpError(503, "busy", "https://api.mainnet-beta.solana.com"))).toBe(false);
+    expect(isThesisSpecificFailure(new Error("fetch failed"))).toBe(false);
+    expect(isThesisSpecificFailure(new Error("The memo hasn't landed yet"))).toBe(false);
     expect(isThesisSpecificFailure(new Error("Bad number in the thesis"))).toBe(true);
   });
 
-  it("sends price at 18 decimals and position at 6", () => {
-    const [, , postedAt, price, position] = anchorArgs(input);
-    expect(postedAt).toBe(1_793_880_000n);
-    expect(price).toBe(1_673_000_000_000_000n);
-    expect(position).toBe(24_740_000n);
+  it("writes a short, prefixed memo that names only the hash", () => {
+    const hash = thesisHash(canonicalThesis(input));
+    expect(hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(thesisMemo(hash)).toBe(`firstlight:thesis:v1:${hash}`);
+    expect(Buffer.byteLength(thesisMemo(hash))).toBeLessThan(566);
   });
 });
 
@@ -533,30 +397,28 @@ describe("forbidden endpoint", () => {
 });
 
 describe("gas sponsorship", () => {
-  const withKey = (key: string, run: () => void) => {
-    const before = process.env.PIMLICO_API_KEY;
-    process.env.PIMLICO_API_KEY = key;
+  const withEnv = (vars: Record<string, string>, run: () => void) => {
+    const before = Object.fromEntries(Object.keys(vars).map((k) => [k, process.env[k]]));
+    Object.assign(process.env, vars);
     resetEnvForTests();
     try {
       run();
     } finally {
-      process.env.PIMLICO_API_KEY = before ?? "";
+      for (const [k, v] of Object.entries(before)) process.env[k] = v ?? "";
       resetEnvForTests();
     }
   };
 
-  it("stays off until a key is set", () => {
-    withKey("", () => {
-      expect(gaslessEnabled()).toBe(false);
-      expect(sponsorshipConfigured("arc")).toBe(false);
-    });
+  it("pays Solana fees for users only once the app has a fee payer or top-up key", () => {
+    withEnv({ SOLANA_FEE_PAYER_PRIVATE_KEY: "", GAS_TOPUP_SOLANA_PRIVATE_KEY: "" }, () => expect(gaslessEnabled()).toBe(false));
   });
 
-  it("covers the chains where wallets can upgrade, and leaves the rest to the old path", () => {
-    withKey("test-key", () => {
-      expect(gaslessEnabled()).toBe(true);
-      for (const chain of ["arc", "robinhood", "base", "arbitrum", "ethereum", "bsc"] as const) expect(sponsorshipConfigured(chain)).toBe(true);
+  it("sponsors EVM sells through Pimlico on the chains where wallets can upgrade, and nowhere else", () => {
+    withEnv({ PIMLICO_API_KEY: "" }, () => expect(sponsorshipConfigured("base")).toBe(false));
+    withEnv({ PIMLICO_API_KEY: "test-key" }, () => {
+      for (const chain of ["robinhood", "base", "arbitrum", "ethereum", "bsc"] as const) expect(sponsorshipConfigured(chain)).toBe(true);
       expect(sponsorshipConfigured("hyperevm")).toBe(false);
+      expect(sponsorshipConfigured("arc")).toBe(false);
       expect(sponsorshipConfigured("solana")).toBe(false);
     });
   });
@@ -581,7 +443,7 @@ describe("Solana setup fees", () => {
   it("tells the person exactly what's needed, and where to send it", () => {
     const message = friendlyFailure(needsSol("AX262Th9tP2jjm6sUC74GQMvTRCkZe2iaKHwzAGMgAvo"));
     expect(message).toContain("AX262Th9tP2jjm6sUC74GQMvTRCkZe2iaKHwzAGMgAvo");
-    expect(message).toContain("Your tokens are safe");
+    expect(message).toContain("Your funds are safe");
   });
 });
 
@@ -589,8 +451,18 @@ describe("routing", () => {
   const stock = { chain: "robinhood", address: TOKEN, decimals: 18, evmAddress: WALLET, solanaAddress: null, priceUsd: "186", notionalUsd: "4" } as const;
   const usdg = TWO_STEP_CONNECTORS.robinhood!;
 
-  it("doesn't race LI.FI any more", () => {
-    expect(providersFor({ ...stock, side: "sell", qtyIn: "1" }).map((p) => p.id)).toEqual(["flash"]);
+  it("races Jupiter and Flash for Solana tokens, and sends other chains through Flash", () => {
+    const before = process.env.FLASH_API_KEY;
+    process.env.FLASH_API_KEY = "test-key";
+    resetEnvForTests();
+    try {
+      const sol = { ...stock, chain: "solana", address: "So11111111111111111111111111111111111111112", decimals: 9, solanaAddress: SOL_WALLET } as const;
+      expect(providersFor({ ...sol, side: "buy", usdcIn: "4" }).map((p) => p.id)).toEqual(["jupiter", "flash"]);
+      expect(providersFor({ ...stock, side: "sell", qtyIn: "1", solanaAddress: SOL_WALLET }).map((p) => p.id)[0]).toBe("flash");
+    } finally {
+      process.env.FLASH_API_KEY = before ?? "";
+      resetEnvForTests();
+    }
   });
 
   it("only falls back to two steps when Flash says it has no bridge", () => {
@@ -599,18 +471,18 @@ describe("routing", () => {
     expect(isNoBridgeRoute(new HttpError(500, "no bridge routes", "https://flash.definitive.fi"))).toBe(false);
   });
 
-  it("builds a sell as token to stablecoin, then stablecoin to Arc", () => {
-    const sell = { ...stock, side: "sell", qtyIn: "0.02" } as const;
+  it("builds a sell as token to stablecoin, then stablecoin to Solana USDC", () => {
+    const sell = { ...stock, side: "sell", qtyIn: "0.02", solanaAddress: SOL_WALLET } as const;
     const first = buildFlashParams(firstLegRequest(sell, usdg), 0);
     expect(first).toMatchObject({ targetChain: "robinhood", contraChain: "robinhood", targetAsset: TOKEN, contraAsset: usdg.address, side: "sell", qty: "0.02", maxSlippage: "0.05" });
     expect(first.recipientAddress).toBeUndefined();
     const second = buildFlashParams(secondLegRequest(sell, usdg, "3.6"), 50);
-    expect(second).toMatchObject({ contraChain: "base", targetAsset: usdg.address, contraAsset: HOME_USDC, side: "sell", qty: "3.6", recipientAddress: WALLET, flashIntegratorFeeBps: "50" });
+    expect(second).toMatchObject({ contraChain: "solana", targetAsset: usdg.address, contraAsset: HOME_USDC, side: "sell", qty: "3.6", funderAddress: WALLET, recipientAddress: SOL_WALLET, flashIntegratorFeeBps: "50" });
   });
 
-  it("builds a buy as Arc to stablecoin, then stablecoin to token", () => {
-    const buy = { ...stock, side: "buy", usdcIn: "4" } as const;
-    expect(buildFlashParams(firstLegRequest(buy, usdg), 50)).toMatchObject({ contraChain: "base", targetAsset: usdg.address, contraAsset: HOME_USDC, side: "buy", qty: "4", recipientAddress: WALLET });
+  it("builds a buy as Solana USDC to stablecoin, then stablecoin to token", () => {
+    const buy = { ...stock, side: "buy", usdcIn: "4", solanaAddress: SOL_WALLET } as const;
+    expect(buildFlashParams(firstLegRequest(buy, usdg), 50)).toMatchObject({ contraChain: "solana", targetAsset: usdg.address, contraAsset: HOME_USDC, side: "buy", qty: "4", funderAddress: SOL_WALLET, recipientAddress: WALLET });
     const second = secondLegRequest(buy, usdg, "3.9");
     expect(buildFlashParams(second, 0)).toMatchObject({ contraChain: "robinhood", targetAsset: TOKEN, contraAsset: usdg.address, side: "buy", qty: "3.9" });
     expect(spentChain(second)).toBe("robinhood");
@@ -639,7 +511,7 @@ describe("the app's fee", () => {
   });
 
   it("sends the fee to Flash on quotes and orders", () => {
-    const request = { side: "buy", chain: "base", address: TOKEN, decimals: 18, usdcIn: "10", evmAddress: WALLET, solanaAddress: null, priceUsd: "1", notionalUsd: "10" } as const;
+    const request = { side: "buy", chain: "base", address: TOKEN, decimals: 18, usdcIn: "10", evmAddress: WALLET, solanaAddress: SOL_WALLET, priceUsd: "1", notionalUsd: "10" } as const;
     expect(buildFlashParams(request, 50).flashIntegratorFeeBps).toBe("50");
   });
 });
@@ -815,10 +687,68 @@ describe("market data key", () => {
   });
 });
 
-describe("moving USDC from Arc to Base", () => {
-  it("asks Flash for Base USDC paid from Arc USDC, landing in the same wallet, with no app fee", () => {
-    const p = buildFlashParams({ ...baseReq, chain: "base", address: HOME_USDC, decimals: 6, contra: { chain: "arc", asset: ARC_USDC, decimals: 6 } }, 0);
-    expect(p).toMatchObject({ targetChain: "base", targetAsset: HOME_USDC, contraChain: "arc", contraAsset: ARC_USDC, side: "buy", funderAddress: WALLET, recipientAddress: WALLET });
-    expect(p.flashIntegratorFeeBps).toBeUndefined();
+describe("Flash's Solana transactions", async () => {
+  const kit = await import("@solana/kit");
+  const { SOLANA_PROGRAMS: P, SOLANA_USDC: USDC } = await import("@firstlight/core");
+  const { assertFlashSolanaTx } = await import("../src/providers/flash");
+  const { associatedTokenAddress, computeBudgetInstructions, createAtaIdempotentInstruction, transferCheckedInstruction } = await import("../src/solana");
+
+  const OWNER = "AX262Th9tP2jjm6sUC74GQMvTRCkZe2iaKHwzAGMgAvo";
+  const FLASH_PAYER = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
+  const DELEGATE = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU";
+  const ownUsdc = await associatedTokenAddress(OWNER, USDC, P.token);
+
+  const build = (instructions: Parameters<typeof kit.appendTransactionMessageInstructions>[0]) =>
+    kit.getBase64EncodedWireTransaction(
+      kit.compileTransaction(
+        kit.pipe(
+          kit.createTransactionMessage({ version: 0 }),
+          (m) => kit.setTransactionMessageFeePayer(kit.address(FLASH_PAYER), m),
+          (m) => kit.setTransactionMessageLifetimeUsingBlockhash({ blockhash: "11111111111111111111111111111111" as Blockhash, lastValidBlockHeight: 1n }, m),
+          (m) => kit.appendTransactionMessageInstructions(instructions, m),
+        ),
+      ),
+    );
+  const approve = (source: string, amount: bigint) => {
+    const data = new Uint8Array(9);
+    data[0] = 4;
+    new DataView(data.buffer).setBigUint64(1, amount, true);
+    return {
+      programAddress: kit.address(P.token),
+      accounts: [
+        { address: kit.address(source), role: kit.AccountRole.WRITABLE },
+        { address: kit.address(DELEGATE), role: kit.AccountRole.READONLY },
+        { address: kit.address(OWNER), role: kit.AccountRole.READONLY_SIGNER },
+      ],
+      data,
+    };
+  };
+
+  it("signs a delegation of the order's own USDC, up to what it spends", async () => {
+    const tx = build([...computeBudgetInstructions(20_000), approve(ownUsdc, 25_000_000n)]);
+    await expect(assertFlashSolanaTx(tx, OWNER, { kind: "delegate", mint: USDC, maxAmount: 25_000_000n })).resolves.toBeUndefined();
+  });
+
+  it("refuses a delegation for far more than the order spends", async () => {
+    const tx = build([approve(ownUsdc, 1_000_000_000n)]);
+    await expect(assertFlashSolanaTx(tx, OWNER, { kind: "delegate", mint: USDC, maxAmount: 25_000_000n })).rejects.toThrow(/more than this order spends/);
+  });
+
+  it("refuses a delegation of a different token account", async () => {
+    const other = await associatedTokenAddress(OWNER, "So11111111111111111111111111111111111111112", P.token);
+    await expect(assertFlashSolanaTx(build([approve(other, 1n)]), OWNER, { kind: "delegate", mint: USDC, maxAmount: 25_000_000n })).rejects.toThrow(/different token/);
+  });
+
+  it("refuses a delegation that also moves USDC out", async () => {
+    const tx = build([approve(ownUsdc, 25_000_000n), transferCheckedInstruction({ source: ownUsdc, mint: USDC, destination: DELEGATE, owner: OWNER, amount: 1n, decimals: 6, tokenProgram: P.token })]);
+    await expect(assertFlashSolanaTx(tx, OWNER, { kind: "delegate", mint: USDC, maxAmount: 25_000_000n })).rejects.toThrow(/Refusing to sign/);
+  });
+
+  it("lets setup open token accounts, and nothing else", async () => {
+    const ata = createAtaIdempotentInstruction(FLASH_PAYER, ownUsdc, OWNER, USDC, P.token);
+    await expect(assertFlashSolanaTx(build([ata]), OWNER, { kind: "setup" })).resolves.toBeUndefined();
+    await expect(assertFlashSolanaTx(build([ata, approve(ownUsdc, 1n)]), OWNER, { kind: "setup" })).rejects.toThrow(/delegate/);
+    const jupiter = { programAddress: kit.address(P.jupiterV6), accounts: [], data: new Uint8Array(1) };
+    await expect(assertFlashSolanaTx(build([jupiter]), OWNER, { kind: "setup" })).rejects.toThrow(/program it shouldn't/);
   });
 });

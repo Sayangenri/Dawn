@@ -1,7 +1,13 @@
 import { D, type Numeric } from "./money";
 import { STOCK_ORACLE_GAP, stockPriceGap } from "./stocks";
 
-export type ProviderId = "flash" | "uniswap" | "uniswap_direct" | "aero" | "lifi" | "paper";
+/**
+ * jupiter: same-chain Solana swaps (Jupiter's /order + /execute, Metis and JupiterZ RFQ).
+ * flash: cross-chain fills against Solana USDC, and a same-chain alternative on Solana.
+ * lifi: last-resort cross-chain route.
+ */
+export type ProviderId = "jupiter" | "flash" | "lifi" | "paper";
+export const PROVIDER_IDS: readonly ProviderId[] = ["jupiter", "flash", "lifi", "paper"];
 
 /** Once any quote is in, stop waiting for slower ones after this long. */
 export const QUOTE_RACE_TIMEOUT_MS = 1500;
@@ -63,8 +69,11 @@ export interface GuardrailInput {
   poolLiquidityUsd: Numeric | null;
   riskFlagged: boolean;
   denylisted: boolean;
-  /** Set for Coinbase's tokenized stocks, whose price can be checked against the share price. */
-  stock?: { sharePriceUsd: string | null; tradePriceUsd: string | null; marketOpen: boolean } | null;
+  /**
+   * Set for tokenized stocks (xStocks), whose price can be checked against the share price. Both prices are per
+   * share. `oracleFresh` is false when the share price is too old to trust, which turns a refusal into a warning.
+   */
+  stock?: { sharePriceUsd: string | null; tradePriceUsd: string | null; marketOpen: boolean; oracleFresh?: boolean } | null;
 }
 
 export type GuardrailCode =
@@ -75,7 +84,8 @@ export type GuardrailCode =
   | "stock_price_gap_warn"
   | "stock_market_closed"
   | "risk_flagged"
-  | "token_denied";
+  | "token_denied"
+  | "wallet_confirm";
 
 export interface GuardrailIssue {
   code: GuardrailCode;
@@ -107,14 +117,17 @@ export function evaluateGuardrails(input: GuardrailInput): GuardrailResult {
     const gap = stockPriceGap(input.side, input.stock.tradePriceUsd, input.stock.sharePriceUsd);
     const pct = (gap * 100).toFixed(1);
     const versus = input.side === "buy" ? "more than" : "less than";
-    if (gap > STOCK_ORACLE_GAP.block) {
+    // Out of hours the share price stands still while the token keeps trading, so a gap then is expected and
+    // only warned about. While the market is open, with a fresh share price, a big gap stops a buy.
+    const enforce = input.stock.marketOpen && input.stock.oracleFresh !== false;
+    if (gap > STOCK_ORACLE_GAP.block && enforce) {
       hard.push({ code: "stock_price_gap", message: `This price is ${pct}% ${versus} the share price, so the pool is out of line with the stock.`, attended: true });
     } else if (gap > STOCK_ORACLE_GAP.warn) {
-      result.warnings.push({ code: "stock_price_gap_warn", message: `This price is ${pct}% ${versus} the share price.` });
+      result.warnings.push({ code: "stock_price_gap_warn", message: `This price is ${pct}% ${versus} the last share price.` });
     }
   }
   if (input.stock && !input.stock.marketOpen) {
-    result.warnings.push({ code: "stock_market_closed", message: "The stock market is closed until Sunday evening, New York time. The token still trades, but its price can drift from the share price until it reopens." });
+    result.warnings.push({ code: "stock_market_closed", message: "The US stock market is closed. The token still trades on Solana, but its price can drift from the share price until the market reopens." });
   }
 
   if (input.denylisted) {

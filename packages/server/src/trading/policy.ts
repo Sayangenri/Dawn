@@ -1,16 +1,21 @@
-import { AERO_BASE, AAVE_BASE, ARC_USDC, FLASH_ALLOWANCE, HOME_USDC, MORPHO_BASE, MORPHO_USDC_VAULTS, PERMIT2, UNISWAP_ARC, UNISWAP_BASE, VERANTA_BASE } from "@frontrun/core";
+import { FLASH_ALLOWANCE, PACIFICA_SIGNED_TYPES, PERMIT2, SOLANA_PROGRAMS, SOLANA_USDC } from "@firstlight/core";
 import { SMART_ACCOUNT_IMPLEMENTATION } from "./sponsor";
 
-/** LI.FI's contract on Arc, read from a live quote. Add others here if the route's contract changes. */
-const LIFI_ARC = "0xA4072583658Fae592A3506A42431cb6316a8d40b";
+/**
+ * What the app's server signer may do with a person's wallets, enforced by Privy. The server checks every
+ * transaction itself before signing; these rules are the second line, so a compromised server still can't move
+ * funds out.
+ *
+ * Privy evaluates every Solana instruction on its own: one matching DENY refuses the whole request, and every
+ * instruction needs some ALLOW. Program ids and instruction names are checked even when a transaction loads
+ * accounts from lookup tables (Jupiter's and Kamino's do); account-address conditions only work on static keys.
+ */
 
 /** Privy's docs don't say how addresses are compared, so both spellings are listed. */
 const anyCase = (addresses: string[]) => [...new Set(addresses.flatMap((a) => [a, a.toLowerCase()]))];
 
-/** Lending on Base: Aave's pool, Morpho itself, and the curated Morpho vaults the app offers. */
-const LENDING = [AAVE_BASE.pool, MORPHO_BASE.blue, ...MORPHO_USDC_VAULTS.map((v) => v.address)];
-const ROUTERS = anyCase([VERANTA_BASE.tradingRouter, UNISWAP_BASE.universalRouter20, AERO_BASE.swapRouter, UNISWAP_ARC.universalRouter212, UNISWAP_ARC.v3SwapRouter02, LIFI_ARC, ...LENDING]);
-const APPROVABLE_SPENDERS = anyCase([VERANTA_BASE.tradingStorage, FLASH_ALLOWANCE, PERMIT2, AERO_BASE.swapRouter, UNISWAP_ARC.v3SwapRouter02, LIFI_ARC, ...LENDING]);
+/** Only Flash and Permit2 ever get an approval: selling a token that lives on an EVM chain goes through Flash. */
+const APPROVABLE_SPENDERS = anyCase([FLASH_ALLOWANCE, PERMIT2]);
 
 const APPROVE_ABI = [
   {
@@ -27,20 +32,35 @@ const APPROVE_ABI = [
 
 /** We sign and broadcast through our own RPC, except sponsored sends, so both methods are covered. */
 const EVM_TX_METHODS = ["eth_signTransaction", "eth_sendTransaction", "eth_signUserOperation"] as const;
-/** Sponsored delegation is sign-only, and setup transactions are signed and sent. */
+/** Swaps and lending are sign-only (Jupiter or the app sends them); setup transactions are signed and sent. */
 const SOLANA_TX_METHODS = ["signAndSendTransaction", "signTransaction"] as const;
 
-const SPL_TOKEN = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
-const SPL_TOKEN_2022 = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
-const ASSOCIATED_TOKEN = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
-const COMPUTE_BUDGET = "ComputeBudget111111111111111111111111111111";
+/** The programs a wallet's transactions may call at the top level. Routes run inside these. */
+export const SOLANA_ALLOWED_PROGRAMS = [
+  SOLANA_PROGRAMS.computeBudget,
+  SOLANA_PROGRAMS.associatedToken,
+  SOLANA_PROGRAMS.token,
+  SOLANA_PROGRAMS.token2022,
+  SOLANA_PROGRAMS.jupiterV6,
+  SOLANA_PROGRAMS.jupiterZ,
+  SOLANA_PROGRAMS.jupiterLend,
+  SOLANA_PROGRAMS.kaminoLend,
+  SOLANA_PROGRAMS.kaminoFarms,
+  SOLANA_PROGRAMS.pacifica,
+  SOLANA_PROGRAMS.memo,
+] as const;
+
+/** Pacifica's signed requests are its canonical JSON: keys sorted, so every one starts with the data field. */
+export const PACIFICA_MESSAGE_PREFIX = '{"data":{';
+/** ...and ends with its type, the last key. */
+export const pacificaMessageSuffix = (type: string) => `"type":"${type}"}`;
 
 export const evmRules = () => [
   {
     name: "Cancel Flash orders",
     method: "personal_sign" as const,
     action: "ALLOW" as const,
-    conditions: [{ field_source: "message" as const, field: "content" as const, operator: "starts_with" as const, value: "Definitive Flash v1 \u2014 Cancel Order\nOrder: " }],
+    conditions: [{ field_source: "message" as const, field: "content" as const, operator: "starts_with" as const, value: "Definitive Flash v1 — Cancel Order\nOrder: " }],
   },
   {
     // Gasless wallets upgrade to this one contract, and nothing else.
@@ -61,13 +81,6 @@ export const evmRules = () => [
     action: "ALLOW" as const,
     conditions: [{ field_source: "ethereum_typed_data_domain" as const, field: "verifyingContract" as const, operator: "in" as const, value: anyCase([PERMIT2]) }],
   },
-  {
-    // Take-profit and stop-loss changes on Veranta are signed requests to its router.
-    name: "Sign Veranta orders",
-    method: "eth_signTypedData_v4" as const,
-    action: "ALLOW" as const,
-    conditions: [{ field_source: "ethereum_typed_data_domain" as const, field: "verifyingContract" as const, operator: "in" as const, value: anyCase([VERANTA_BASE.tradingRouter]) }],
-  },
   ...EVM_TX_METHODS.map((method) => ({
     name: `Approve known spenders (${method})`,
     method,
@@ -82,82 +95,101 @@ export const evmRules = () => [
       },
     ],
   })),
-  ...EVM_TX_METHODS.map((method) => ({
-    name: `Call known routers (${method})`,
-    method,
-    action: "ALLOW" as const,
-    conditions: [{ field_source: "ethereum_transaction" as const, field: "to" as const, operator: "in" as const, value: ROUTERS }],
-  })),
 ];
 
-export const solanaRules = () => [
-  // Moves out of the wallet are refused outright. Flash pulls through its own delegation.
-  ...SOLANA_TX_METHODS.map((method) => ({
-    name: `No direct token moves (${method})`,
-    method,
-    action: "DENY" as const,
-    conditions: [
-      {
-        field_source: "solana_token_program_instruction" as const,
-        field: "instructionName" as const,
-        operator: "in" as const,
-        value: ["Transfer", "TransferChecked", "Burn", "CloseAccount"],
-      },
-    ],
-  })),
-  ...SOLANA_TX_METHODS.map((method) => ({
-    name: `No direct SOL sends (${method})`,
-    method,
-    action: "DENY" as const,
-    conditions: [{ field_source: "solana_system_program_instruction" as const, field: "instructionName" as const, operator: "in" as const, value: ["Transfer"] }],
-  })),
-  ...SOLANA_TX_METHODS.map((method) => ({
-    name: `Allow token setup (${method})`,
-    method,
-    action: "ALLOW" as const,
-    conditions: [
-      {
-        field_source: "solana_program_instruction" as const,
-        field: "programId" as const,
-        operator: "in" as const,
-        value: [SPL_TOKEN, SPL_TOKEN_2022, ASSOCIATED_TOKEN, COMPUTE_BUDGET],
-      },
-    ],
-  })),
-  {
-    name: "Sign Flash order messages only",
-    method: "signMessage" as const,
-    action: "ALLOW" as const,
-    conditions: [{ field_source: "message" as const, field: "content" as const, operator: "starts_with" as const, value: "DFS|" }],
-  },
-];
-
-const TRANSFER_ABI = [
-  {
-    type: "function" as const,
-    name: "transfer",
-    stateMutability: "nonpayable" as const,
-    inputs: [
-      { name: "to", type: "address" },
-      { name: "amount", type: "uint256" },
-    ],
-    outputs: [{ name: "", type: "bool" }],
-  },
-];
+/** Token-program instructions venues send at the top level: delegations (Flash), revokes, and account setup. */
+const AGENT_TOKEN_INSTRUCTIONS = ["Approve", "ApproveChecked", "Revoke", "SyncNative", "InitializeAccount3", "InitializeImmutableOwner"];
 
 /**
- * An agent's wallet follows the same rules, plus one: USDC can go back to its owner, and nowhere else. So
- * the worst a misbehaving agent can do is trade badly with what it was given. It can't send funds away.
+ * Solana rules. Privy allows a transaction only when every instruction matches an ALLOW rule and none matches a
+ * DENY rule, and it has no "not equal" test, so the two kinds of wallet are built differently:
+ *
+ * - A person's wallet: every known program is allowed, and the token moves the app never needs (Transfer,
+ *   TransferChecked, Burn, CloseAccount) are denied outright. Their own withdrawals are signed by them, not here.
+ * - An agent's wallet (`returnTo` set, the owner's USDC token account): the token programs aren't allowed as a
+ *   whole. Only the setup instructions venues use are, plus exactly one transfer: USDC, to the owner.
  */
-export const agentEvmRules = (owner: string) => [
-  ...evmRules(),
-  ...EVM_TX_METHODS.map((method) => ({
-    name: `Return USDC to owner (${method})`,
-    method,
-    action: "ALLOW" as const,
-    conditions: [
-      { field_source: "ethereum_transaction" as const, field: "to" as const, operator: "in" as const, value: anyCase([HOME_USDC, ARC_USDC]) },
-      { field_source: "ethereum_calldata" as const, field: "transfer.to", abi: TRANSFER_ABI, operator: "in" as const, value: anyCase([owner]) },
-    ],
-  })),
-];
+export const solanaRules = (opts: { returnTo?: string } = {}) => {
+  const agent = !!opts.returnTo;
+  const tokenPrograms: string[] = [SOLANA_PROGRAMS.token, SOLANA_PROGRAMS.token2022];
+  const programs = agent ? SOLANA_ALLOWED_PROGRAMS.filter((p) => !tokenPrograms.includes(p)) : [...SOLANA_ALLOWED_PROGRAMS];
+  return [
+    // Refused outright. Venues move funds through their own programs; Flash pulls through its own delegation.
+    ...SOLANA_TX_METHODS.map((method) => ({
+      name: `No direct token moves (${method})`,
+      method,
+      action: "DENY" as const,
+      conditions: [
+        {
+          field_source: "solana_token_program_instruction" as const,
+          field: "instructionName" as const,
+          operator: "in" as const,
+          // SetAuthority would hand a token account to someone else, which no venue ever needs.
+          value: agent ? ["Transfer", "Burn", "CloseAccount", "SetAuthority"] : ["Transfer", "TransferChecked", "Burn", "CloseAccount", "SetAuthority"],
+        },
+      ],
+    })),
+    ...SOLANA_TX_METHODS.map((method) => ({
+      name: `No direct SOL sends (${method})`,
+      method,
+      action: "DENY" as const,
+      conditions: [{ field_source: "solana_system_program_instruction" as const, field: "instructionName" as const, operator: "in" as const, value: ["Transfer"] }],
+    })),
+    ...SOLANA_TX_METHODS.map((method) => ({
+      name: `Known programs only (${method})`,
+      method,
+      action: "ALLOW" as const,
+      conditions: [{ field_source: "solana_program_instruction" as const, field: "programId" as const, operator: "in" as const, value: programs }],
+    })),
+    ...(agent
+      ? SOLANA_TX_METHODS.flatMap((method) => [
+          {
+            name: `Token account setup and delegations (${method})`,
+            method,
+            action: "ALLOW" as const,
+            conditions: [{ field_source: "solana_token_program_instruction" as const, field: "instructionName" as const, operator: "in" as const, value: AGENT_TOKEN_INSTRUCTIONS }],
+          },
+          {
+            // All three must hold at once: a transfer, to the owner's USDC account, of USDC.
+            name: `USDC back to the owner only (${method})`,
+            method,
+            action: "ALLOW" as const,
+            conditions: [
+              { field_source: "solana_token_program_instruction" as const, field: "instructionName" as const, operator: "eq" as const, value: "TransferChecked" },
+              { field_source: "solana_token_program_instruction" as const, field: "TransferChecked.destination" as const, operator: "eq" as const, value: opts.returnTo! },
+              { field_source: "solana_token_program_instruction" as const, field: "TransferChecked.mint" as const, operator: "eq" as const, value: SOLANA_USDC },
+            ],
+          },
+        ])
+      : []),
+    ...SOLANA_TX_METHODS.map((method) => ({
+      // Venues open accounts (a lending obligation, a token account) from the wallet. Nothing else on the System Program.
+      name: `Open accounts (${method})`,
+      method,
+      action: "ALLOW" as const,
+      conditions: [{ field_source: "solana_system_program_instruction" as const, field: "instructionName" as const, operator: "in" as const, value: ["Create", "CreateAccount", "CreateAccountWithSeed"] }],
+    })),
+    {
+      name: "Sign Flash order messages",
+      method: "signMessage" as const,
+      action: "ALLOW" as const,
+      conditions: [{ field_source: "message" as const, field: "content" as const, operator: "starts_with" as const, value: "DFS|" }],
+    },
+    // Pacifica's canonical JSON sorts its keys, so "type" is always the last one and the message ends with it. One
+    // rule per request type the app sends (orders, TP/SL, leverage, margin, the builder fee, and withdrawals, which
+    // Pacifica only pays to the account's own wallet). Anything else, like binding an agent key or moving funds to
+    // a subaccount, isn't signable even by a compromised server.
+    ...PACIFICA_SIGNED_TYPES.map((type) => ({
+      name: `Sign Pacifica ${type}`,
+      method: "signMessage" as const,
+      action: "ALLOW" as const,
+      conditions: [
+        { field_source: "message" as const, field: "content" as const, operator: "starts_with" as const, value: PACIFICA_MESSAGE_PREFIX },
+        { field_source: "message" as const, field: "content" as const, operator: "ends_with" as const, value: pacificaMessageSuffix(type) },
+      ],
+    })),
+  ];
+};
+
+/** An agent's wallet: the usual rules, plus one way out, USDC back to its owner. */
+export const agentSolanaRules = (ownerUsdcAccount: string) => solanaRules({ returnTo: ownerUsdcAccount });

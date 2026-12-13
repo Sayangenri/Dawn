@@ -1,6 +1,6 @@
 "use client";
 
-import { CHAINS, D, formatUsd, timeAgo, type StatsBucket, type StatsTotals, type StatsView } from "@frontrun/core";
+import { CHAINS, D, formatUsd, timeAgo, type StatsBucket, type StatsTotals, type StatsView } from "@firstlight/core";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
@@ -190,7 +190,7 @@ function PerpsSection({ stats }: { stats: StatsView }) {
   const p = stats.perps;
   const buckets: StatsBucket[] = p.daily.map((d) => ({ at: d.at, volumeUsd: d.volumeUsd, revenueUsd: "0", trades: d.positions }));
   return (
-    <Section title="Perps" note="Positions opened on Veranta through Front Run. Volume is position size, collateral times leverage, counted once when a position opens.">
+    <Section title="Perps" note="Positions opened on Pacifica through Firstlight. Volume is position size, collateral times leverage, counted once when a position opens.">
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Tile label="Perps volume" value={formatUsd(p.allTime.volumeUsd)} />
         <Tile label="Perps volume, 24h" value={formatUsd(p.last24h.volumeUsd)} />
@@ -214,7 +214,7 @@ function PerpsSection({ stats }: { stats: StatsView }) {
 function LendingSection({ stats }: { stats: StatsView }) {
   const l = stats.lending;
   return (
-    <Section title="Lending" note="Moves made through Front Run on Aave and Morpho. Net is what went in minus what came out, before interest.">
+    <Section title="Lending" note="Moves made through Firstlight on Kamino and Jupiter Lend. Net is what went in minus what came out, before interest.">
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Tile label="Net lent" value={formatUsd(l.netSuppliedUsd)} />
         <Tile label="Net borrowed" value={formatUsd(l.netBorrowedUsd)} />

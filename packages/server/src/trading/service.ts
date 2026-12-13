@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import {
-  ARC_GAS_RESERVE_USDC6,
   CAP_DEFAULTS,
   CHAINS,
   COPY_BUY_CAP_USD,
@@ -31,7 +30,7 @@ import {
   type TradeCardView,
   type TradeStatus,
   type TradeView,
-} from "@frontrun/core";
+} from "@firstlight/core";
 import { and, desc, eq, gt, inArray, isNull, notInArray, lt, or, sql } from "drizzle-orm";
 import { db, schema, type Db } from "../db/client";
 import { env } from "../env";
@@ -41,7 +40,8 @@ import { logger } from "../logger";
 import { getSnapshot, getTokenDetail, rememberToken } from "../market/service";
 import { notify, notifyFollowers } from "../notifications";
 import { resolveClosedTheses } from "../theses";
-import { erc20Allowance, homeUsdcBalance, tokenBalance } from "../onchain";
+import { homeUsdcBalance, tokenBalance } from "../onchain";
+import { lamportsOf } from "../solana";
 import {
   PROVIDERS,
   connectorReceived,
@@ -58,8 +58,8 @@ import {
 import { CHANNELS, KEYS, publish, redis } from "../redis";
 import { statsChanged } from "../stats";
 import { applyGuardrails, raceQuotes, withinTolerance, type RaceAlternative } from "../routing/engine";
-import { FLASH_ALLOWANCE, HOME_CHAIN, HOME_USDC, HOME_USDC_DECIMALS, stockMarketStatus, stockToken } from "@frontrun/core";
-import { sharePriceFor } from "../stocks";
+import { HOME_CHAIN, HOME_USDC_DECIMALS, SOL_DECIMALS, WSOL_MINT, sellableLamports, stockToken } from "@firstlight/core";
+import { marketStatus, sharePriceFor } from "../stocks";
 import { loadSigningWallets, performServerStep, serverSigningConfigured, solanaSigningConfigured, type SigningWallets } from "./signer";
 import { gaslessEnabled } from "./sponsor";
 
@@ -84,7 +84,8 @@ export interface QuoteRecord {
   alternatives: RaceAlternative[];
   guardrails: GuardrailResult;
   token: TokenRef;
-  tokenSafety: { liquidityUsd: string | null; riskFlagged: boolean; denylisted: boolean; sharePriceUsd?: string | null; marketOpen?: boolean };
+  /** sharePriceUsd is per raw token unit (share price times the xStock multiplier), comparable to the trade price. */
+  tokenSafety: { liquidityUsd: string | null; riskFlagged: boolean; denylisted: boolean; sharePriceUsd?: string | null; marketOpen?: boolean; oracleFresh?: boolean };
   copy: QuoteView["copy"];
   slippage: number;
   createdAt: number;
@@ -105,17 +106,19 @@ export function isPaperMode(): boolean {
   return env().TRADING_MODE === "paper";
 }
 
-export async function usdcBalance(userId: string): Promise<{ usdc: string; spendable: string; withdrawable: string }> {
+export async function usdcBalance(userId: string): Promise<{ usdc: string; spendable: string; withdrawable: string; sol: string | null }> {
   if (isPaperMode()) {
     const user = await db().query.users.findFirst({ where: eq(schema.users.id, userId) });
     const balance = user?.paperBalanceUsd ?? "0";
-    return { usdc: D(balance).toFixed(), spendable: D(balance).toFixed(), withdrawable: D(balance).toFixed() };
+    return { usdc: D(balance).toFixed(), spendable: D(balance).toFixed(), withdrawable: D(balance).toFixed(), sol: null };
   }
   const wallets = await loadSigningWallets(userId);
-  const raw = await homeUsdcBalance(wallets.evmAddress);
+  // A wallet still being set up holds nothing yet.
+  if (!wallets.solanaAddress) return { usdc: "0", spendable: "0", withdrawable: "0", sol: null };
+  const [raw, lamports] = await Promise.all([homeUsdcBalance(wallets.solanaAddress), lamportsOf(wallets.solanaAddress).catch(() => null)]);
   const usdc = fromBaseUnits(raw, HOME_USDC_DECIMALS);
-  // Gas on Base is ETH, never this USDC, and it's sponsored or topped up, so all of it can be traded or withdrawn.
-  return { usdc, spendable: usdc, withdrawable: usdc };
+  // Network fees are SOL, never this USDC, and the app covers them, so all of it can be traded or withdrawn.
+  return { usdc, spendable: usdc, withdrawable: usdc, sol: lamports === null ? null : fromBaseUnits(lamports, SOL_DECIMALS) };
 }
 
 async function spentToday(userId: string): Promise<string> {
@@ -157,15 +160,9 @@ export async function signerStatus(userId: string): Promise<SignerStatus> {
   const grant = await activeGrant(userId);
   const spent = await spentToday(userId);
   const active = !!grant && grant.expiresAt.getTime() > Date.now();
-  // Live, only the chain counts: an approval recorded on Arc says nothing about the home chain.
-  let flashApproved = isPaperMode() && !!grant?.approvalTx;
-  if (!isPaperMode()) {
-    const wallets = await loadSigningWallets(userId).catch(() => null);
-    if (wallets) {
-      const allowance = await erc20Allowance(HOME_CHAIN, HOME_USDC, wallets.evmAddress, FLASH_ALLOWANCE).catch(() => 0n);
-      flashApproved = allowance > 0n;
-    }
-  }
+  // Solana needs no standing approval (Flash delegates per order), so live accounts are always set up. Paper
+  // accounts keep the recorded step, so the onboarding flow behaves the same in both.
+  const flashApproved = isPaperMode() ? !!grant?.approvalTx : true;
   return {
     active,
     grantedAt: grant?.grantedAt.toISOString() ?? null,
@@ -202,8 +199,15 @@ async function decideOneTap(record: QuoteRecord): Promise<OneTapDecision> {
     });
     if (!caps.allowed) confirmReasons.push(capIssue(caps.reason!));
   }
-  const solanaOrigin = record.request.side === "sell" && record.request.chain === "solana";
-  const signerReady = status.active && (isPaperMode() || (solanaOrigin ? solanaSigningConfigured() : serverSigningConfigured()));
+  // Buys spend Solana USDC and Solana tokens sell from the Solana wallet. Only a sell of a token on an EVM chain
+  // is signed by the EVM wallet.
+  const usesSolana = record.request.side === "buy" || record.request.chain === "solana";
+  const signerReady = status.active && (isPaperMode() || (usesSolana ? solanaSigningConfigured() : serverSigningConfigured()));
+  // Swapping native SOL wraps or unwraps it with a plain SOL transfer and an account close, which the signer's
+  // policy refuses on purpose (they're also how a wallet would be drained). The person confirms those themselves.
+  if (!isPaperMode() && record.request.chain === "solana" && record.request.address === WSOL_MINT && record.winner.provider === "jupiter") {
+    confirmReasons.push({ code: "wallet_confirm", message: "Trades of SOL itself are confirmed in your wallet." });
+  }
   return { oneTap: signerReady && confirmReasons.length === 0 && record.guardrails.blocked.length === 0, confirmReasons, signerReady };
 }
 
@@ -309,8 +313,14 @@ export async function createQuote(userId: string, input: QuoteRequest): Promise<
     let held = D(position.qty);
     if (!isPaperMode()) {
       const owner = chain === "solana" ? wallets.solanaAddress! : wallets.evmAddress;
-      const onChain = await tokenBalance(chain, address, owner).catch(() => null);
-      if (onChain !== null) held = D(onChain);
+      if (chain === "solana" && address === WSOL_MINT) {
+        // Native SOL: keep enough back for rent and future fees, or the wallet can't sign anything afterwards.
+        const lamports = await lamportsOf(owner).catch(() => null);
+        if (lamports !== null) held = D(fromBaseUnits(sellableLamports(lamports), SOL_DECIMALS));
+      } else {
+        const onChain = await tokenBalance(chain, address, owner).catch(() => null);
+        if (onChain !== null) held = D(onChain);
+      }
     }
     const qty = input.sellPct === 100 ? held : held.mul(input.sellPct!).div(100);
     qtyIn = truncateToDecimals(qty, detail.decimals);
@@ -329,7 +339,6 @@ export async function createQuote(userId: string, input: QuoteRequest): Promise<
     solanaAddress: wallets.solanaAddress,
     priceUsd: detail.priceUsd,
     notionalUsd,
-    ...(user.agentOwnerId && chain === HOME_CHAIN ? { ownWalletOnly: true } : {}),
   };
   const { winner, alternatives } = await raceQuotes(request, { liquidityUsd: detail.liquidityUsd });
   if (!winner) {
@@ -338,13 +347,14 @@ export async function createQuote(userId: string, input: QuoteRequest): Promise<
     const message = D(notionalUsd).lt(1) ? "No route can take an amount this small. Try a larger one." : "No route is available for this trade right now.";
     throw unprocessable("no_route", message, { alternatives });
   }
-  // A tokenized stock is also checked against Chainlink's share price.
-  const share = stockToken(address) && chain === HOME_CHAIN ? await sharePriceFor(chain, address) : undefined;
+  // A tokenized stock is also checked against the real share price (Pyth, or Pacifica's oracle).
+  const isStock = !!stockToken(address) && chain === HOME_CHAIN;
+  const [share, market] = isStock ? await Promise.all([sharePriceFor(chain, address), marketStatus()]) : [undefined, undefined];
   const tokenSafety: QuoteRecord["tokenSafety"] = {
     liquidityUsd: detail.liquidityUsd,
     riskFlagged: detail.riskFlagged,
     denylisted: false,
-    ...(share !== undefined ? { sharePriceUsd: share?.priceUsd ?? null, marketOpen: stockMarketStatus().open } : {}),
+    ...(isStock ? { sharePriceUsd: share?.rawPriceUsd ?? null, marketOpen: market?.open ?? true, oracleFresh: share?.fresh ?? false } : {}),
   };
   const token: TokenRef = { chain, address, symbol: detail.symbol, name: detail.name, imageUrl: detail.imageUrl };
   const now = Date.now();

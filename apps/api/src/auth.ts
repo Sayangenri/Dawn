@@ -1,6 +1,6 @@
-import { TERMS_VERSION } from "@frontrun/core";
+import { TERMS_VERSION } from "@firstlight/core";
 import { createSecretKey } from "node:crypto";
-import { AppError, ensureDevWallets, ensureUser, env, privy, syncWalletsFromPrivy, type UserRow } from "@frontrun/server";
+import { AppError, ensureDevWallets, ensureUser, env, privy, syncWalletsFromPrivy, type UserRow } from "@firstlight/server";
 import type { FastifyRequest } from "fastify";
 import { SignJWT, jwtVerify } from "jose";
 

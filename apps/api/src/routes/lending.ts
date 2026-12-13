@@ -1,10 +1,10 @@
-import { lendingActionSchema } from "@frontrun/core";
-import { findByUsername, lendingMarket, lendingMarkets, lendingSummary, listLendingActions, notFound, performLendingAction, previewLendingAction } from "@frontrun/server";
+import { lendingActionSchema } from "@firstlight/core";
+import { findByUsername, lendingMarket, lendingMarkets, lendingSummary, listLendingActions, notFound, performLendingAction, previewLendingAction } from "@firstlight/server";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { requireTrader, requireUser } from "../auth";
 
-/** Lending on Base through Aave and Morpho. Markets are public, and so are positions, like every other position here. */
+/** Lending on Solana through Kamino and Jupiter Lend. Markets are public, and so are positions, like every other position here. */
 export async function registerLendingRoutes(app: FastifyInstance) {
   app.get("/v1/lending/markets", async () => ({ items: await lendingMarkets() }));
 

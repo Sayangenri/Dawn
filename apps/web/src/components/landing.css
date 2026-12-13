@@ -1,6 +1,28 @@
 /* Landing page only: the Solana look. Nothing here is used outside components/landing.tsx. */
 
-/* Two colour themes. Pick one with THEME in landing.tsx. --rgb-* are "r g b" triplets for glows. */
+/* Colour themes. Pick one with THEME in landing.tsx. --rgb-* are "r g b" triplets for glows. */
+
+/* Firstlight, the brand: night sky going violet, then the peach of the sun coming up. */
+.theme-firstlight {
+  --c-bg: #07060c;
+  --c-card: #0e0d15;
+  --c-phone: #11101a;
+  --c-ink: #f6f4fb;
+  --c-muted: #a39db5;
+  --c-primary: #b8a2ff;
+  --c-primary-soft: #d6c9ff;
+  --c-secondary: #ffb37a;
+  --c-tertiary: #ff8fa3;
+  --c-up: #35db98;
+  --c-on-grad: #120a2b;
+  --grad: linear-gradient(100deg, #9d84ff 0%, #b8a2ff 30%, #ff9fb0 65%, #ffb37a 100%);
+  --grad-text: linear-gradient(100deg, #c7b5ff 0%, #d9b8f0 35%, #ffb0a8 70%, #ffc08f 100%);
+  --rgb-a: 184 162 255;
+  --rgb-b: 255 179 122;
+  --rgb-c: 255 143 163;
+  --rgb-core: 255 244 232;
+  --rgb-mid: 230 190 220;
+}
 .theme-solana {
   --c-bg: #07060b;
   --c-card: #0b0a11;

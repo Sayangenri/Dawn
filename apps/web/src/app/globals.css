@@ -1,16 +1,18 @@
 @import "tailwindcss";
 
 @theme {
-  --color-bg: #050507;
-  --color-surface: #0c0d10;
-  --color-raised: #15161a;
-  --color-line: #24262c;
-  --color-ink: #f5f4f7;
-  --color-muted: #8d9299;
-  --color-faint: #5c6168;
-  --color-signal: #6deab2;
-  --color-signal-ink: #04130e;
-  --color-cyan: #5ac4f1;
+  /* Firstlight: the last of the night sky, violet dawn, peach sunrise. */
+  --color-bg: #07060c;
+  --color-surface: #0e0d15;
+  --color-raised: #17151f;
+  --color-line: #272434;
+  --color-ink: #f6f4fb;
+  --color-muted: #958fa6;
+  --color-faint: #625d72;
+  --color-signal: #b8a2ff;
+  --color-signal-ink: #120a2b;
+  /* Named for its old hue so nothing else has to change; it's the sunrise peach now. */
+  --color-cyan: #ffb37a;
   --color-up: #35db98;
   --color-down: #eb5271;
   --color-warn: #f5b945;
@@ -69,12 +71,12 @@
   }
 }
 
-/* The brand gradient, from the logo. Every solid accent button picks it up from here. */
+/* The brand gradient, from the logo: violet sky into peach sunrise. Every solid accent button picks it up from here. */
 .bg-signal {
-  background-image: linear-gradient(95deg, #6eedaf, #5ac4f1);
+  background-image: linear-gradient(95deg, #b8a2ff, #ffb37a);
 }
 .text-brand {
-  background-image: linear-gradient(95deg, #6eedaf, #5ac4f1);
+  background-image: linear-gradient(95deg, #c7b5ff, #ffb37a);
   background-clip: text;
   -webkit-background-clip: text;
   color: transparent;

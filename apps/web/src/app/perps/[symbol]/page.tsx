@@ -1,6 +1,6 @@
 "use client";
 
-import { formatPrice, type PerpPositionView } from "@frontrun/core";
+import { formatPrice, type PerpPositionView } from "@firstlight/core";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -17,14 +17,14 @@ import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 
 export default function PerpMarketPage() {
-  const params = useParams<{ pairIndex: string }>();
-  const pairIndex = Number(params.pairIndex);
+  const params = useParams<{ symbol: string }>();
+  const symbol = decodeURIComponent(params.symbol ?? "");
   const { status } = useAuth();
   const market = useQuery({
-    queryKey: ["perp-market", pairIndex],
-    queryFn: () => api.perpMarket(pairIndex),
+    queryKey: ["perp-market", symbol],
+    queryFn: () => api.perpMarket(symbol),
     refetchInterval: 5000,
-    enabled: Number.isInteger(pairIndex),
+    enabled: /^[A-Za-z0-9]{1,20}$/.test(symbol),
   });
   const positions = useQuery({
     queryKey: ["perp-positions", "open"],
@@ -37,7 +37,7 @@ export default function PerpMarketPage() {
     return (
       <EmptyState
         title="Market not found"
-        body="That perp market isn't on Veranta."
+        body="That perp market isn't on Pacifica."
         action={
           <Link href="/perps" className="text-signal">
             All perps
@@ -49,7 +49,7 @@ export default function PerpMarketPage() {
   if (!m) return <Skeleton className="m-4 h-96" />;
 
   const mine: PerpPositionView[] = (positions.data?.items ?? []).filter(
-    (p) => p.market.pairIndex === pairIndex && p.status === "open",
+    (p) => p.market.symbol === m.symbol && p.status === "open",
   );
   const levels = mine.flatMap((p) => [
     ...(p.entryPrice
@@ -66,10 +66,7 @@ export default function PerpMarketPage() {
       : []),
   ]);
   const oi = m.openInterest;
-  const longShare =
-    oi.longUsd + oi.shortUsd > 0
-      ? (oi.longUsd / (oi.longUsd + oi.shortUsd)) * 100
-      : 50;
+  const funding = m.fundingRate?.long ?? null;
 
   return (
     <div className="px-4 pt-3 pb-8">
@@ -89,21 +86,25 @@ export default function PerpMarketPage() {
         <Stat
           label="Open interest"
           value={compactUsd(oi.longUsd + oi.shortUsd)}
-          sub={`${longShare.toFixed(0)}% long`}
+          sub={
+            funding === null
+              ? undefined
+              : `Funding ${funding >= 0 ? "+" : ""}${funding.toFixed(4)}%/h ${funding >= 0 ? "longs pay" : "shorts pay"}`
+          }
         />
         <Stat label="Fee per side" value={`${m.openFeePct}%`} />
       </div>
       <div className="mt-5 grid gap-5 lg:grid-cols-[1fr_340px]">
         <div className="min-w-0">
-          <PerpChart pairIndex={pairIndex} levels={levels} />
+          <PerpChart symbol={m.symbol} levels={levels} />
         </div>
         {/* On phones the order panel follows the chart; on wide screens it sits beside both. */}
         <div className="lg:col-start-2 lg:row-span-2 lg:row-start-1">
-          <OrderPanel key={m.pairIndex} market={m} />
+          <OrderPanel key={m.symbol} market={m} />
         </div>
         <div className="min-w-0 lg:col-start-1">
           <h2 className="text-sm font-semibold">Your positions here</h2>
-          {status === "in" ? <PerpPositions pairIndex={pairIndex} /> : <p className="py-3 text-sm text-muted">Sign in to see your positions.</p>}
+          {status === "in" ? <PerpPositions symbol={m.symbol} /> : <p className="py-3 text-sm text-muted">Sign in to see your positions.</p>}
         </div>
       </div>
     </div>

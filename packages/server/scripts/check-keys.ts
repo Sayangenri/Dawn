@@ -6,7 +6,7 @@
  * and anything a service sends back is scrubbed of them before it's shown.
  */
 import { createHash, createPrivateKey, createPublicKey } from "node:crypto";
-import { CHAINS, type ChainKey } from "@frontrun/core";
+import { CHAINS, JUPITER_LEND, KAMINO, PACIFICA, SOLANA_USDC, type ChainKey } from "@firstlight/core";
 import { PrivyClient } from "@privy-io/node";
 import { privateKeyToAddress } from "viem/accounts";
 import webpush from "web-push";
@@ -15,10 +15,11 @@ import { fetchJson, HttpError } from "../src/http";
 import { fetchTokenInfo, GeckoBusyError, geckoPlan, trendingPools } from "../src/market/geckoterminal";
 import { evmClient } from "../src/onchain";
 import { flashProvider } from "../src/providers/flash";
+import { jupiterProvider } from "../src/providers/jupiter";
 import { lifiProvider } from "../src/providers/lifi";
 import type { RouteRequest } from "../src/providers/types";
-import { uniswapProvider } from "../src/providers/uniswap";
 import { closeRedis } from "../src/redis";
+import { lamportsOf, solanaKeyAddress, solanaRpc } from "../src/solana";
 import { normalizePrivateKey } from "../src/trading/signer";
 
 type State = "ok" | "warn" | "fail" | "missing";
@@ -32,17 +33,41 @@ const SECRETS = [
   e.PRIVY_AUTHORIZATION_KEY,
   e.PRIVY_JWT_VERIFICATION_KEY,
   e.FLASH_API_KEY,
-  e.UNISWAP_API_KEY,
   e.LIFI_API_KEY,
+  e.JUPITER_API_KEY,
+  e.PYTH_API_KEY,
   e.COINGECKO_API_KEY,
   e.GAS_TOPUP_PRIVATE_KEY,
+  e.GAS_TOPUP_SOLANA_PRIVATE_KEY,
+  e.SOLANA_FEE_PAYER_PRIVATE_KEY,
+  e.ANCHOR_RELAYER_SOLANA_PRIVATE_KEY,
+  e.PIMLICO_API_KEY,
+  e.OPENROUTER_API_KEY,
+  e.TWITTERAPI_IO_KEY,
   e.VAPID_PRIVATE_KEY,
   e.DEV_JWT_SECRET,
   e.ADMIN_TOKEN,
+  e.PIMLICO_SPONSORSHIP_POLICY_ID,
+  // RPC providers put the key in the URL's path or query, so the whole URL is a secret.
+  e.SOLANA_RPC_URL,
+  e.ARC_RPC_URL,
+  e.ROBINHOOD_RPC_URL,
+  e.BASE_RPC_URL,
+  e.ARBITRUM_RPC_URL,
+  e.ETHEREUM_RPC_URL,
+  e.BSC_RPC_URL,
+  e.HYPEREVM_RPC_URL,
+  e.DATABASE_URL,
+  e.REDIS_URL,
 ].filter((v): v is string => !!v);
 
+/**
+ * Hides every configured secret, then cuts any URL that's left down to its host: libraries like viem put the
+ * request URL, key and all, into their error messages.
+ */
 function scrub(text: string): string {
-  return SECRETS.reduce((out, secret) => out.split(secret).join("[hidden]"), text);
+  const hidden = SECRETS.reduce((out, secret) => out.split(secret).join("[hidden]"), text);
+  return hidden.replace(/\b((?:https?|wss?|postgres(?:ql)?|rediss?):\/\/)(?:[^@\s/]*@)?([^/\s?#]+)[^\s]*/gi, "$1$2/…");
 }
 
 let failures = 0;
@@ -58,15 +83,20 @@ function section(title: string) {
 
 function reason(err: unknown): string {
   if (err instanceof HttpError) return `HTTP ${err.status}`;
-  return err instanceof Error ? err.message.slice(0, 140) : "unknown error";
+  // The first line says what went wrong. Libraries add the request details (URL, body) on the lines after it.
+  return err instanceof Error ? (err.message.split("\n")[0] ?? "").slice(0, 140) : "unknown error";
 }
 
 /** Hash of the shared key in Flash's docs, so it can be recognized without storing it here. */
 const FLASH_DOCS_KEY_SHA256 = "60e0e493178ca75739cc05aafc54d47a5efc2578fa3a8c1857b97d8ef6a38f17";
 
 const BURN = "0x000000000000000000000000000000000000dEaD";
-const ARC_WETH = "0x128cc466b61f542da60c70e3aa11c10e19b84edb";
+/** Solana's incinerator: a real address nobody can sign for, so quotes have a wallet to name. */
+const SOLANA_BURN = "1nc1nerator11111111111111111111111111111111";
 const BASE_WETH = "0x4200000000000000000000000000000000000006";
+const WSOL = "So11111111111111111111111111111111111111112";
+/** Mainnet's genesis hash: an RPC that answers with anything else is pointed at devnet or testnet. */
+const MAINNET_GENESIS = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
 
 const sampleBuy = (over: Partial<RouteRequest>): RouteRequest => ({
   side: "buy",
@@ -75,11 +105,13 @@ const sampleBuy = (over: Partial<RouteRequest>): RouteRequest => ({
   decimals: 18,
   usdcIn: "1",
   evmAddress: BURN,
-  solanaAddress: null,
+  solanaAddress: SOLANA_BURN,
   priceUsd: "2400",
   notionalUsd: "1",
   ...over,
 });
+
+const sol = (lamports: bigint) => (Number(lamports) / 1e9).toFixed(4);
 
 async function checkMarketData() {
   section("Market data");
@@ -89,9 +121,9 @@ async function checkMarketData() {
     line("missing", "CoinGecko", "Keyless: about 5 calls a minute, so charts and lists lag. A free Demo key fixes this.");
   } else {
     try {
-      const pools = await trendingPools("arc");
-      line("ok", name, `${pools.length} trending Arc tokens`);
-      const info = await fetchTokenInfo("arc", ARC_WETH).catch(() => null);
+      const pools = await trendingPools("solana");
+      line("ok", name, `${pools.length} trending Solana tokens`);
+      const info = await fetchTokenInfo("solana", WSOL).catch(() => null);
       if (info) line("ok", "  holder data", `${info.holderCount ?? "?"} holders, top 10 hold ${info.top10Pct ?? "?"}%`);
       else line("warn", "  holder data", "Not available on this plan, so holder risk flags won't show.");
     } catch (err) {
@@ -100,14 +132,22 @@ async function checkMarketData() {
     }
   }
   try {
-    const chainId = await evmClient("arc").getChainId();
-    if (chainId !== CHAINS.arc.chainId) line("fail", "Arc RPC", `Answered as chain ${chainId}, expected ${CHAINS.arc.chainId}.`);
-    else if (e.ARC_RPC_URL === CHAINS.arc.defaultRpc) line("warn", "Arc RPC", "Public endpoint works, but isn't meant for production load.");
-    else line("ok", "Arc RPC", "Private endpoint on chain 5042");
+    const genesis = await solanaRpc<string>("getGenesisHash", []);
+    if (genesis !== MAINNET_GENESIS) line("fail", "Solana RPC", "Answers, but isn't Solana mainnet. Every trade settles on mainnet.");
+    else if (!e.SOLANA_RPC_URL || e.SOLANA_RPC_URL === CHAINS.solana.defaultRpc) line("warn", "Solana RPC", "Public endpoint works, but it rate-limits hard and can't take production load.");
+    else line("ok", "Solana RPC", "Private mainnet endpoint");
   } catch (err) {
-    line("fail", "Arc RPC", reason(err));
+    line("fail", "Solana RPC", reason(err));
+  }
+  if (!e.PYTH_API_KEY) line("missing", "Pyth Hermes", "Keyless Hermes works but is rate limited. Stock prices fall back to it.");
+  try {
+    const res = await fetchJson<unknown[]>(`${e.PYTH_HERMES_URL}/v2/price_feeds?query=AAPL&asset_type=equity`, { timeoutMs: 6_000 });
+    line("ok", "Pyth Hermes", `${res.length} AAPL equity feeds found`);
+  } catch (err) {
+    line("warn", "Pyth Hermes", `${reason(err)}. Stock prices and market hours lean on it.`);
   }
   const optional: Array<[ChainKey, string | undefined]> = [
+    ["arc", e.ARC_RPC_URL],
     ["robinhood", e.ROBINHOOD_RPC_URL],
     ["base", e.BASE_RPC_URL],
     ["arbitrum", e.ARBITRUM_RPC_URL],
@@ -129,45 +169,26 @@ async function checkMarketData() {
 
 async function checkRouting() {
   section("Trade routing (quotes only)");
+  try {
+    const started = Date.now();
+    const quote = await jupiterProvider.quote(sampleBuy({ chain: "solana", address: WSOL, decimals: 9, priceUsd: "150" }));
+    line(e.JUPITER_API_KEY ? "ok" : "warn", e.JUPITER_API_KEY ? "Jupiter (your key)" : "Jupiter (keyless)", `$1 USDC quotes ${Number(quote.expectedOut).toFixed(6)} SOL in ${Date.now() - started}ms${e.JUPITER_API_KEY ? "" : ". Keyless is rate limited; set JUPITER_API_KEY before launch."}`);
+  } catch (err) {
+    const status = err instanceof HttpError ? err.status : 0;
+    line(status === 401 || status === 403 ? "fail" : "warn", "Jupiter", status === 401 || status === 403 ? `Key rejected (HTTP ${status}).` : reason(err));
+  }
   if (!e.FLASH_API_KEY) {
-    line("missing", "Flash", "Cross-chain falls back to LI.FI only.");
+    line("missing", "Flash", "Other chains fall back to LI.FI only. Solana tokens still route through Jupiter.");
   } else {
     const isDocsKey = createHash("sha256").update(e.FLASH_API_KEY).digest("hex") === FLASH_DOCS_KEY_SHA256;
     try {
       const started = Date.now();
       await flashProvider.quote(sampleBuy({}));
-      const detail = `$1 Arc USDC to Base WETH quoted in ${Date.now() - started}ms`;
+      const detail = `$1 Solana USDC to Base WETH quoted in ${Date.now() - started}ms`;
       if (isDocsKey) line("warn", "Flash", `Works, but this is the shared key from Flash's docs. Get your own: it's rate limited. ${detail}`);
       else line("ok", "Flash", detail);
     } catch (err) {
       line("fail", "Flash", reason(err));
-    }
-  }
-  if (!e.PIMLICO_API_KEY) {
-    line("missing", "Pimlico", "Trades aren't gasless. Users pay gas, and first sells on other chains need the gas wallet funded.");
-  } else {
-    try {
-      const res = await fetchJson<{ result?: unknown; error?: { message?: string } }>(`https://api.pimlico.io/v2/5042/rpc?apikey=${e.PIMLICO_API_KEY}`, {
-        method: "POST",
-        body: { jsonrpc: "2.0", id: 1, method: "pimlico_getUserOperationGasPrice", params: [] },
-        timeoutMs: 8_000,
-      });
-      if (res.error) line("fail", "Pimlico", res.error.message ?? "The key was refused.");
-      else line("ok", "Pimlico", "Key works on Arc. Run pnpm sponsor:test to prove sponsorship end to end.");
-    } catch (err) {
-      line("fail", "Pimlico", err instanceof HttpError ? `HTTP ${err.status}. The key may be wrong.` : "Couldn't reach Pimlico.");
-    }
-  }
-  if (!e.UNISWAP_API_KEY) {
-    line("missing", "Uniswap Trading API", "Arc swaps use the direct v3 route, which only reaches single-hop USDC pools.");
-  } else {
-    try {
-      const quote = await uniswapProvider.quote(sampleBuy({ chain: "arc", address: ARC_WETH, priceUsd: "2400" }));
-      line("ok", "Uniswap Trading API", `Serves Arc: $1 USDC quotes ${Number(quote.expectedOut).toFixed(6)} WETH`);
-    } catch (err) {
-      const status = err instanceof HttpError ? err.status : 0;
-      if (status === 401 || status === 403) line("fail", "Uniswap Trading API", `Key rejected (HTTP ${status}).`);
-      else line("warn", "Uniswap Trading API", `Key accepted, but no Arc quote: ${reason(err)}. The direct route doesn't run while a key is set.`);
     }
   }
   try {
@@ -176,6 +197,50 @@ async function checkRouting() {
     line("ok", e.LIFI_API_KEY ? "LI.FI (your key)" : "LI.FI (no key needed)", "Cross-chain fallback quoted");
   } catch (err) {
     line(e.LIFI_API_KEY ? "fail" : "warn", "LI.FI", reason(err));
+  }
+  if (!e.PIMLICO_API_KEY) {
+    line("missing", "Pimlico", "Sells of tokens on other EVM chains aren't gasless, so they need the EVM gas wallet funded.");
+  } else {
+    try {
+      const res = await fetchJson<{ result?: unknown; error?: { message?: string } }>(`https://api.pimlico.io/v2/${CHAINS.base.chainId}/rpc?apikey=${e.PIMLICO_API_KEY}`, {
+        method: "POST",
+        body: { jsonrpc: "2.0", id: 1, method: "pimlico_getUserOperationGasPrice", params: [] },
+        timeoutMs: 8_000,
+      });
+      if (res.error) line("fail", "Pimlico", res.error.message ?? "The key was refused.");
+      else line("ok", "Pimlico", "Key works on Base, for sells of tokens bought on other EVM chains.");
+    } catch (err) {
+      line("fail", "Pimlico", err instanceof HttpError ? `HTTP ${err.status}. The key may be wrong.` : "Couldn't reach Pimlico.");
+    }
+  }
+}
+
+async function checkVenues() {
+  section("Solana venues (read-only)");
+  try {
+    const info = await fetchJson<{ success?: boolean; data?: Array<{ symbol: string }> }>(`${PACIFICA.api}/info`, { timeoutMs: 8_000 });
+    const markets = info.data ?? [];
+    if (!markets.length) line("fail", "Pacifica perps", "Answered, but listed no markets.");
+    else line("ok", "Pacifica perps", `${markets.length} markets, e.g. ${markets.slice(0, 4).map((m) => m.symbol).join(", ")}`);
+  } catch (err) {
+    line("fail", "Pacifica perps", `${reason(err)}. Perps can't open or close while Pacifica is unreachable.`);
+  }
+  if (!e.PACIFICA_BUILDER_CODE) line("missing", "  builder code", "Perps work, but earn the app no fee. Register one with Pacifica and set PACIFICA_BUILDER_CODE.");
+  else line("ok", "  builder code", `${e.PACIFICA_BUILDER_CODE}, ${(Number(e.PACIFICA_BUILDER_FEE_RATE) * 10_000).toFixed(1)} bps. Users approve it once, on their first perp.`);
+  for (const [name, market] of [["Kamino main", KAMINO.mainMarket], ["Kamino xStocks", KAMINO.xStocksMarket]] as const) {
+    try {
+      const reserves = await fetchJson<Array<{ reserve: string; liquidityTokenMint?: string }>>(`${KAMINO.api}/kamino-market/${market}/reserves/metrics`, { timeoutMs: 8_000 });
+      const usdc = reserves.find((r) => r.liquidityTokenMint === SOLANA_USDC);
+      line(usdc ? "ok" : "warn", name, `${reserves.length} reserves${usdc ? ", USDC among them" : ", but no USDC reserve, so it won't be offered"}`);
+    } catch (err) {
+      line("fail", name, `${reason(err)}. Lending shows the other venues while Kamino is unreachable.`);
+    }
+  }
+  try {
+    const tokens = await fetchJson<Array<{ asset?: { address?: string }; address?: string }>>(`${JUPITER_LEND.api}/earn/tokens`, { timeoutMs: 8_000 });
+    line("ok", "Jupiter Lend", `${tokens.length} earn vaults`);
+  } catch (err) {
+    line("fail", "Jupiter Lend", reason(err));
   }
 }
 
@@ -255,11 +320,37 @@ async function checkPrivy() {
       }
     }
   };
-  await checkPolicies("EVM signer policy", e.PRIVY_POLICY_IDS, "ethereum", "One-tap stays off until this is set. Create it with: pnpm privy:policy");
-  await checkPolicies("Solana signer policy", e.PRIVY_SOLANA_POLICY_IDS, "solana", "Solana sells will ask for a wallet confirm. Create it with: pnpm privy:policy");
+  await checkPolicies("Solana signer policy", e.PRIVY_SOLANA_POLICY_IDS, "solana", "One-tap stays off until this is set: trades, perps and lending settle on Solana. Create it with: pnpm privy:policy");
+  await checkPolicies("EVM signer policy", e.PRIVY_POLICY_IDS, "ethereum", "Tokens bought on other chains will ask for a wallet confirm to sell. Create it with: pnpm privy:policy");
 }
 
-function checkOther() {
+async function checkSolanaKey(name: string, secret: string | undefined, missing: string, minSol: number, use: string) {
+  if (!secret) {
+    line("missing", name, missing);
+    return;
+  }
+  let address: string;
+  try {
+    address = await solanaKeyAddress(secret);
+  } catch {
+    line("fail", name, "Not a valid Solana secret key. Use the 64-byte keypair as base58 or a JSON byte array.");
+    return;
+  }
+  try {
+    const balance = await lamportsOf(address);
+    const enough = Number(balance) / 1e9 >= minSol;
+    line(enough ? "ok" : "warn", name, `${address}, ${sol(balance)} SOL. ${enough ? use : `Fund it with at least ${minSol} SOL: ${use.toLowerCase()}`}`);
+  } catch (err) {
+    line("warn", name, `${address}, balance unknown (${reason(err)}).`);
+  }
+}
+
+async function checkOther() {
+  section("Solana keys the server holds");
+  await checkSolanaKey("Fee payer", e.SOLANA_FEE_PAYER_PRIVATE_KEY, "Users pay their own Solana fees, so a wallet with no SOL can't trade until it's topped up.", 0.5, "It co-signs as fee payer, so users don't need SOL to swap.");
+  await checkSolanaKey("SOL top-up wallet", e.GAS_TOPUP_SOLANA_PRIVATE_KEY, "Lending and perp deposits pay their own fees and rent. Without this, a wallet with no SOL can't do them.", 0.5, "It tops wallets up with SOL for fees and rent.");
+  await checkSolanaKey("Proof relayer", e.ANCHOR_RELAYER_SOLANA_PRIVATE_KEY, "Theses, positions and reputation aren't written on-chain, so profiles show no proof.", 0.05, "It writes thesis, position and reputation memos.");
+
   section("Other");
   if (!e.VAPID_PUBLIC_KEY || !e.VAPID_PRIVATE_KEY) {
     line("missing", "Web push", "Push notifications stay off. Generate keys with: pnpm exec web-push generate-vapid-keys");
@@ -273,12 +364,12 @@ function checkOther() {
     }
   }
   if (!e.GAS_TOPUP_PRIVATE_KEY) {
-    line("missing", "Gas top-up wallet", "Optional. First sells on chains Privy can't sponsor can't be set up without it.");
+    line("missing", "EVM gas wallet", "Optional. Sells of tokens on EVM chains Pimlico can't sponsor need it.");
   } else {
     try {
-      line("ok", "Gas top-up wallet", `Address ${privateKeyToAddress(normalizePrivateKey(e.GAS_TOPUP_PRIVATE_KEY))}. Keep it funded on each chain.`);
+      line("ok", "EVM gas wallet", `Address ${privateKeyToAddress(normalizePrivateKey(e.GAS_TOPUP_PRIVATE_KEY))}. Keep a little gas on each EVM chain you trade.`);
     } catch {
-      line("fail", "Gas top-up wallet", "Not a valid private key.");
+      line("fail", "EVM gas wallet", "Not a valid private key.");
     }
   }
 }
@@ -303,8 +394,9 @@ async function main() {
   console.log("Key check. Read-only: nothing is signed or sent, and key values are never printed.");
   await checkMarketData();
   await checkRouting();
+  await checkVenues();
   await checkPrivy();
-  checkOther();
+  await checkOther();
   summary();
 }
 

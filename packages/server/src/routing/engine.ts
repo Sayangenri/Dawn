@@ -7,7 +7,7 @@ import {
   smoothedFailureRate,
   type GuardrailResult,
   type ProviderId,
-} from "@frontrun/core";
+} from "@firstlight/core";
 import { and, gt, sql } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { env } from "../env";
@@ -138,10 +138,11 @@ export function tradePrice(req: RouteRequest, quote: ProviderQuote): string | nu
 export function applyGuardrails(
   req: RouteRequest,
   quote: ProviderQuote,
-  token: { liquidityUsd: string | null; riskFlagged: boolean; denylisted: boolean; sharePriceUsd?: string | null; marketOpen?: boolean },
+  token: { liquidityUsd: string | null; riskFlagged: boolean; denylisted: boolean; sharePriceUsd?: string | null; marketOpen?: boolean; oracleFresh?: boolean },
 ): GuardrailResult {
   return evaluateGuardrails({
-    stock: token.sharePriceUsd !== undefined ? { sharePriceUsd: token.sharePriceUsd, tradePriceUsd: tradePrice(req, quote), marketOpen: token.marketOpen ?? true } : null,
+    // sharePriceUsd here is per raw token unit, the same unit tradePrice works in.
+    stock: token.sharePriceUsd !== undefined ? { sharePriceUsd: token.sharePriceUsd, tradePriceUsd: tradePrice(req, quote), marketOpen: token.marketOpen ?? true, oracleFresh: token.oracleFresh } : null,
     side: req.side,
     notionalUsd: req.notionalUsd,
     priceImpact: quote.priceImpact,

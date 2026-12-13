@@ -1,55 +1,29 @@
-import { FLASH_ALLOWANCE, HOME_CHAIN, HOME_USDC, PERMIT2, type ExecStep } from "@frontrun/core";
+import { type ExecStep } from "@firstlight/core";
 import { and, eq, isNull } from "drizzle-orm";
 import { db, schema } from "./db/client";
 import { conflict } from "./errors";
-import { encodeApprove, erc20Allowance, homeUsdcBalance } from "./onchain";
 import { activeGrant, isPaperMode, signerStatus } from "./trading/service";
-import { loadSigningWallets, performServerStep, serverSigningConfigured } from "./trading/signer";
-import { sponsorshipConfigured } from "./trading/sponsor";
+import { loadSigningWallets, performServerStep, solanaSigningConfigured } from "./trading/signer";
+import { prepareRevokeDelegates, submitSignedSolanaTx } from "./trading/solana-wallet";
 
-const MAX_UINT256 = 2n ** 256n - 1n;
 const OPS_CONTEXT = "account-setup";
 
 /**
- * The one approval one-tap trading needs: max USDC to Flash, on the home chain. It's sponsored, so it
- * costs the user nothing and the wallet needs no ETH.
+ * One-tap trading on Solana needs no standing approval: Flash takes a delegation per order, sized to that order,
+ * and Jupiter swaps are signed one by one. This records that setup is done, so older clients that still call it
+ * (and agents, which call it on creation) carry on.
  */
 export async function approveFlash(userId: string) {
   const grant = await activeGrant(userId);
   if (!grant || grant.expiresAt.getTime() < Date.now()) throw conflict("no_grant", "Turn on one-tap trading first.");
-
-  if (isPaperMode()) {
-    await db().update(schema.signerGrants).set({ approvalTx: "paper" }).where(eq(schema.signerGrants.id, grant.id));
-    return signerStatus(userId);
-  }
-  if (!serverSigningConfigured()) throw conflict("signer_unavailable", "One-tap trading isn't available on this server.");
-  const wallets = await loadSigningWallets(userId);
-  const allowance = await erc20Allowance(HOME_CHAIN, HOME_USDC, wallets.evmAddress, FLASH_ALLOWANCE);
-  if (allowance > 0n) return signerStatus(userId);
-
-  if (!sponsorshipConfigured(HOME_CHAIN)) {
-    const balance = await homeUsdcBalance(wallets.evmAddress);
-    if (balance === 0n) throw conflict("needs_deposit", "Add a little USDC first.");
-  }
-
-  const step: ExecStep = {
-    id: "approve",
-    kind: "evm_tx",
-    chain: HOME_CHAIN,
-    label: "Approve USDC for trading",
-    to: HOME_USDC,
-    data: encodeApprove(FLASH_ALLOWANCE, MAX_UINT256),
-    waitForReceipt: true,
-  };
-  const result = await performServerStep(wallets, step, { userId, tradeId: OPS_CONTEXT });
-  await db().update(schema.signerGrants).set({ approvalTx: result.txHash ?? null }).where(eq(schema.signerGrants.id, grant.id));
-  await db().insert(schema.auditLog).values({ userId, action: "flash_approved", detail: { txHash: result.txHash } });
+  if (!grant.approvalTx) await db().update(schema.signerGrants).set({ approvalTx: isPaperMode() ? "paper" : "solana:none-needed" }).where(eq(schema.signerGrants.id, grant.id));
   return signerStatus(userId);
 }
 
 /**
- * Resets allowances to zero. With a live signer the backend sends these. Without one, the steps go
- * back to the wallet, because revoking must keep working after the user has removed our signer.
+ * Clears delegates left on the wallet's token accounts, which a Flash order that didn't fill completely can leave
+ * behind. With a live signer the backend signs it. Without one, the step goes back to the wallet, because revoking
+ * must keep working after the user has removed our signer. The app pays the fee either way.
  */
 export async function revokeApprovals(userId: string): Promise<{ txHash: string | null; steps: ExecStep[] }> {
   if (isPaperMode()) {
@@ -57,32 +31,17 @@ export async function revokeApprovals(userId: string): Promise<{ txHash: string 
     return { txHash: "paper", steps: [] };
   }
   const wallets = await loadSigningWallets(userId);
-  const steps: ExecStep[] = [];
-  for (const spender of [FLASH_ALLOWANCE, PERMIT2]) {
-    const allowance = await erc20Allowance(HOME_CHAIN, HOME_USDC, wallets.evmAddress, spender);
-    if (allowance > 0n) {
-      steps.push({
-        id: `revoke-${spender.slice(0, 8)}`,
-        kind: "evm_tx",
-        chain: HOME_CHAIN,
-        label: "Revoke approval",
-        to: HOME_USDC,
-        data: encodeApprove(spender, 0n),
-        waitForReceipt: true,
-      });
-    }
-  }
-  if (!steps.length) return { txHash: null, steps: [] };
-  const grant = await activeGrant(userId);
-  const canSign = !!grant && grant.expiresAt.getTime() > Date.now() && serverSigningConfigured();
-  if (!canSign) return { txHash: null, steps };
+  if (!wallets.solanaAddress) return { txHash: null, steps: [] };
+  const prepared = await prepareRevokeDelegates(userId, wallets.solanaAddress);
+  if (!prepared) return { txHash: null, steps: [] };
+  const step: ExecStep = { id: "revoke-delegates", kind: "svm_tx", chain: "solana", label: "Revoke token delegates", transactionBase64: prepared.transactionBase64, broadcast: false };
 
-  let txHash: string | null = null;
-  for (const step of steps) {
-    const result = await performServerStep(wallets, step, { userId, tradeId: OPS_CONTEXT });
-    txHash = result.txHash ?? txHash;
-  }
-  await db().update(schema.signerGrants).set({ approvalTx: null }).where(eq(schema.signerGrants.id, grant.id));
-  await db().insert(schema.auditLog).values({ userId, action: "approvals_revoked", detail: { txHash } });
-  return { txHash, steps: [] };
+  const grant = await activeGrant(userId);
+  const canSign = !!grant && grant.expiresAt.getTime() > Date.now() && solanaSigningConfigured() && !!wallets.solanaWalletId;
+  if (!canSign) return { txHash: null, steps: [step] };
+
+  const signed = await performServerStep(wallets, step, { userId, tradeId: OPS_CONTEXT });
+  const { signature } = await submitSignedSolanaTx(userId, signed.signedTransaction!);
+  await db().insert(schema.auditLog).values({ userId, action: "approvals_revoked", detail: { txHash: signature } });
+  return { txHash: signature, steps: [] };
 }

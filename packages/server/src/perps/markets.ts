@@ -1,246 +1,128 @@
-import type { PerpAssetClass, PerpMarketView } from "@frontrun/core";
-import { Veranta } from "veranta-sdk";
+import { PACIFICA, pacificaAssetClass, type PerpAssetClass, type PerpMarketView } from "@firstlight/core";
+import { env } from "../env";
 import { logger } from "../logger";
 import { cachedJson, redis } from "../redis";
+import { pacificaCandles, pacificaInfo, pacificaPrices, type PacificaPrice } from "./pacifica";
 
 /**
- * Veranta's market catalog and prices. Read-only calls, so one shared client with no signer serves them.
- * Prices come one market at a time from Veranta's Pyth feed, so a worker keeps the featured ones warm.
+ * Pacifica's markets and prices. One call returns every market's mark price, so a worker refreshes them all at once
+ * and requests read from redis.
  */
-let reader: Veranta | undefined;
-export function verantaReader(): Veranta {
-  reader ??= new Veranta({ network: "mainnet" });
-  return reader;
-}
 
-const PRICE_KEY = (pairIndex: number) => `perps:price:${pairIndex}`;
+const PRICES_KEY = "perps:prices";
 const PRICE_TTL_SECONDS = 60;
 
-/** Tokenized-stock season on Base, so stocks lead, then the crypto, FX and metals people expect. */
-const FEATURED_EQUITIES = [
-  "NVDA",
-  "TSLA",
-  "AAPL",
-  "META",
-  "GOOGL",
-  "AMZN",
-  "MSFT",
-  "COIN",
-  "MSTR",
-  "HOOD",
-  "PLTR",
-  "AMD",
-  "SPY",
-  "QQQ",
-  "CRCL",
-];
+/** Tokenized-stock season, so stocks lead, then the crypto, metals and FX people expect. */
+const FEATURED_EQUITIES = ["NVDA", "TSLA", "GOOGL", "META", "MSTR", "HOOD", "PLTR", "CRCL", "SP500", "QQQ"];
 const FEATURED_CRYPTO = 12;
-const FEATURED_FX = 6;
 
-function assetClass(raw: string | undefined, symbol: string): PerpAssetClass {
-  switch ((raw ?? "").toLowerCase()) {
-    case "crypto":
-      return "crypto";
-    case "equity":
-      return "equity";
-    case "fx":
-      return "fx";
-    case "metal":
-      return "metal";
-    case "commodity":
-      return "commodity";
-    default:
-      return /US\d+|SPX|NDX|JP225/.test(symbol) ? "index" : "other";
-  }
+type CatalogMarket = Omit<PerpMarketView, "priceUsd" | "openInterest" | "fundingRate">;
+
+/** Pacifica's own fee plus the app's builder fee, as a percent per side. */
+function feePct(): number {
+  const builder = env().PACIFICA_BUILDER_CODE ? Number(env().PACIFICA_BUILDER_FEE_RATE) : 0;
+  return (PACIFICA.takerFee + builder) * 100;
 }
 
-interface RawPair {
-  index: number;
-  from: string;
-  to: string;
-  leverages?: { minLeverage?: number; maxLeverage?: number };
-  minLevPosUSDC?: number;
-  openFeeP?: number;
-  closeFeeP?: number;
-  feed?: {
-    feedId?: string;
-    attributes?: { symbol?: string; assetType?: string; isOpen?: boolean };
-  };
-  isPairListed?: boolean;
-  openInterest?: { long?: number; short?: number };
-  pairMaxOI?: number;
-  fundingRate?: { long?: number; short?: number };
+async function loadCatalog(): Promise<CatalogMarket[]> {
+  const info = await pacificaInfo();
+  return info
+    .filter((m) => (m.instrument_type ?? "perpetual") === "perpetual" && m.max_leverage > 0)
+    .map((m) => ({
+      symbol: m.symbol,
+      base: m.base_asset ?? m.symbol,
+      assetClass: pacificaAssetClass(m.symbol),
+      minLeverage: 1,
+      maxLeverage: m.max_leverage,
+      minPositionUsd: Number(m.min_order_size) || 10,
+      lotSize: m.lot_size,
+      tickSize: m.tick_size,
+      isolatedOnly: m.isolated_only,
+      // Pacifica trades every market around the clock, stocks included (funding keeps accruing when Wall Street is shut).
+      isOpen: true,
+      openFeePct: feePct(),
+      closeFeePct: feePct(),
+    }));
 }
 
-interface Catalog {
-  markets: Array<Omit<PerpMarketView, "priceUsd"> & { feedSymbol: string }>;
+async function catalog(): Promise<CatalogMarket[]> {
+  return cachedJson("perps:catalog:v2", 300, loadCatalog);
 }
 
-async function loadCatalog(): Promise<Catalog> {
-  const pairs = await verantaReader().markets.pairs();
-  const markets = [...pairs.values()]
-    .map((p) => p as unknown as RawPair)
-    .filter((p) => p.isPairListed !== false && p.leverages?.maxLeverage)
-    .map((p) => {
-      const symbol = `${p.from}/${p.to}`;
-      return {
-        pairIndex: p.index,
-        symbol,
-        base: p.from.replace(/_UPSIDE$/, ""),
-        assetClass: assetClass(p.feed?.attributes?.assetType, symbol),
-        minLeverage: p.leverages?.minLeverage ?? 1,
-        maxLeverage: p.leverages?.maxLeverage ?? 1,
-        minPositionUsd: p.minLevPosUSDC ?? 100,
-        isOpen: p.feed?.attributes?.isOpen ?? true,
-        openFeePct: p.openFeeP ?? 0.045,
-        closeFeePct: p.closeFeeP ?? 0.045,
-        openInterest: {
-          longUsd: p.openInterest?.long ?? 0,
-          shortUsd: p.openInterest?.short ?? 0,
-          maxUsd: p.pairMaxOI ?? null,
-        },
-        fundingRate:
-          typeof p.fundingRate?.long === "number" &&
-          typeof p.fundingRate?.short === "number"
-            ? { long: p.fundingRate.long, short: p.fundingRate.short }
-            : null,
-        feedSymbol: p.feed?.attributes?.symbol ?? symbol,
-      };
-    });
-  return { markets };
+async function loadPrices(): Promise<Record<string, PacificaPrice>> {
+  const rows = await pacificaPrices();
+  return Object.fromEntries(rows.filter((r) => Number(r.mark) > 0).map((r) => [r.symbol, r]));
 }
 
-/** The catalog changes rarely, but market hours flip, so it's cached briefly. */
-async function catalog(): Promise<Catalog> {
-  return cachedJson("perps:catalog", 60, loadCatalog);
-}
-
-function withTimeout<T>(p: Promise<T>, ms: number): Promise<T | null> {
-  return Promise.race([
-    p,
-    new Promise<null>((resolve) => setTimeout(() => resolve(null), ms)),
-  ]);
-}
-
-export async function perpPrice(pairIndex: number): Promise<number | null> {
-  const cached = await redis().get(PRICE_KEY(pairIndex));
-  if (cached) return Number(cached);
+/** Every market's price row. Read from redis when the worker has it, fetched otherwise. */
+async function prices(): Promise<Record<string, PacificaPrice>> {
+  const cached = await redis().get(PRICES_KEY);
+  if (cached) return JSON.parse(cached) as Record<string, PacificaPrice>;
   try {
-    const price = await verantaReader().markets.price(pairIndex);
-    if (Number.isFinite(price) && price > 0) {
-      await redis().set(
-        PRICE_KEY(pairIndex),
-        String(price),
-        "EX",
-        PRICE_TTL_SECONDS,
-      );
-      return price;
-    }
+    const fresh = await loadPrices();
+    await redis().set(PRICES_KEY, JSON.stringify(fresh), "EX", PRICE_TTL_SECONDS);
+    return fresh;
   } catch (err) {
-    logger.debug(
-      { pairIndex, err: err instanceof Error ? err.message : err },
-      "no perp price",
-    );
+    logger.warn({ err: err instanceof Error ? err.message : err }, "pacifica prices unavailable");
+    return {};
   }
-  return null;
 }
 
-export async function perpMarket(
-  pairIndex: number,
-): Promise<PerpMarketView | null> {
-  const { markets } = await catalog();
-  const m = markets.find((x) => x.pairIndex === pairIndex);
+function toView(m: CatalogMarket, p: PacificaPrice | undefined): PerpMarketView {
+  const mark = p ? Number(p.mark) : null;
+  // Pacifica quotes open interest in USD for the whole market, not per side.
+  const oi = p ? Number(p.open_interest) || 0 : 0;
+  const funding = p ? Number(p.funding) : NaN;
+  return {
+    ...m,
+    priceUsd: mark && mark > 0 ? mark : null,
+    openInterest: { longUsd: oi / 2, shortUsd: oi / 2, maxUsd: null },
+    // Hourly, as a percent. Positive funding means longs pay shorts.
+    fundingRate: Number.isFinite(funding) ? { long: funding * 100, short: -funding * 100 } : null,
+  };
+}
+
+export async function perpPrice(symbol: string): Promise<number | null> {
+  const p = (await prices())[symbol];
+  const mark = p ? Number(p.mark) : 0;
+  return mark > 0 ? mark : null;
+}
+
+/** Symbols are case-sensitive on Pacifica (kPEPE), so an exact match wins; otherwise a case-insensitive one. */
+export async function perpMarket(symbol: string): Promise<PerpMarketView | null> {
+  const all = await catalog();
+  const m = all.find((x) => x.symbol === symbol) ?? all.find((x) => x.symbol.toUpperCase() === symbol.toUpperCase());
   if (!m) return null;
-  const price = await perpPrice(pairIndex);
-  const { feedSymbol: _feed, ...view } = m;
-  return { ...view, priceUsd: price };
+  return toView(m, (await prices())[m.symbol]);
 }
 
-type CatalogMarket = Catalog["markets"][number];
-function featuredIndexes(markets: Catalog["markets"]): number[] {
-  const total = (m: CatalogMarket) =>
-    m.openInterest.longUsd + m.openInterest.shortUsd;
-  const byOi = (a: CatalogMarket, b: CatalogMarket) => total(b) - total(a);
-  const equities = FEATURED_EQUITIES.flatMap((t) =>
-    markets
-      .filter((m) => m.assetClass === "equity" && m.base === t)
-      .slice(0, 1),
-  );
-  const crypto = markets
-    .filter((m) => m.assetClass === "crypto" && !m.symbol.includes("_UPSIDE"))
-    .sort(byOi)
-    .slice(0, FEATURED_CRYPTO);
-  const fx = markets
-    .filter((m) => m.assetClass === "fx")
-    .sort(byOi)
-    .slice(0, FEATURED_FX);
-  const metals = markets.filter(
-    (m) => m.assetClass === "metal" || m.assetClass === "commodity",
-  );
-  return [...equities, ...crypto, ...fx, ...metals].map((m) => m.pairIndex);
+function featured(markets: CatalogMarket[], px: Record<string, PacificaPrice>): CatalogMarket[] {
+  const oi = (m: CatalogMarket) => Number(px[m.symbol]?.open_interest ?? 0);
+  const equities = FEATURED_EQUITIES.map((s) => markets.find((m) => m.symbol === s)).filter((m): m is CatalogMarket => !!m);
+  const crypto = markets.filter((m) => m.assetClass === "crypto").sort((a, b) => oi(b) - oi(a)).slice(0, FEATURED_CRYPTO);
+  const others = markets.filter((m) => !["crypto", "equity", "index"].includes(m.assetClass));
+  const seen = new Set<string>();
+  return [...equities, ...crypto, ...others].filter((m) => (seen.has(m.symbol) ? false : (seen.add(m.symbol), true)));
 }
 
-/** The markets shown first: stocks, then crypto, FX, metals and commodities. Others come from search. */
-export async function perpMarkets(
-  opts: { assetClass?: PerpAssetClass; query?: string } = {},
-): Promise<PerpMarketView[]> {
-  const { markets } = await catalog();
+/** The markets shown first: stocks, then crypto, metals, FX and commodities. Others come from search or a filter. */
+export async function perpMarkets(opts: { assetClass?: PerpAssetClass; query?: string } = {}): Promise<PerpMarketView[]> {
+  const [markets, px] = await Promise.all([catalog(), prices()]);
   const q = opts.query?.trim().toLowerCase();
-  const chosen = q
-    ? markets
-        .filter(
-          (m) =>
-            m.symbol.toLowerCase().includes(q) ||
-            m.base.toLowerCase().includes(q),
-        )
-        .slice(0, 40)
-    : featuredIndexes(markets).map((i) =>
-        markets.find((m) => m.pairIndex === i)!,
-      );
-  const filtered = opts.assetClass
-    ? chosen.filter((m) => m.assetClass === opts.assetClass)
-    : chosen;
-  const cached = await redis().mget(
-    filtered.map((m) => PRICE_KEY(m.pairIndex)),
-  );
-  // Anything the worker hasn't warmed yet is fetched now, in parallel, so a list never shows blanks for long.
-  const prices = await Promise.all(
-    filtered.map((m, i) =>
-      cached[i] ? Number(cached[i]) : withTimeout(perpPrice(m.pairIndex), 2500),
-    ),
-  );
-  return filtered.map((m, i) => {
-    const { feedSymbol: _feed, ...view } = m;
-    return { ...view, priceUsd: prices[i] ?? null };
-  });
+  let chosen = q
+    ? markets.filter((m) => m.symbol.toLowerCase().includes(q) || m.base.toLowerCase().includes(q)).slice(0, 40)
+    : opts.assetClass
+      ? markets
+      : featured(markets, px);
+  if (opts.assetClass) chosen = chosen.filter((m) => m.assetClass === opts.assetClass);
+  return chosen.map((m) => toView(m, px[m.symbol]));
 }
 
-/** Worker: refreshes prices for the featured markets and any with open positions. */
-export async function refreshPerpPrices(extra: number[] = []): Promise<number> {
-  const { markets } = await catalog();
-  const indexes = [...new Set([...featuredIndexes(markets), ...extra])];
-  let done = 0;
-  for (let i = 0; i < indexes.length; i += 8) {
-    await Promise.all(
-      indexes.slice(i, i + 8).map(async (pairIndex) => {
-        try {
-          const price = await verantaReader().markets.price(pairIndex);
-          if (Number.isFinite(price) && price > 0) {
-            await redis().set(
-              PRICE_KEY(pairIndex),
-              String(price),
-              "EX",
-              PRICE_TTL_SECONDS,
-            );
-            done += 1;
-          }
-        } catch {
-          // Closed markets have no live price. They keep their last one until it expires.
-        }
-      }),
-    );
-  }
-  return done;
+/** Worker: one call refreshes every market's price. Markets with positions are included by construction. */
+export async function refreshPerpPrices(): Promise<number> {
+  const fresh = await loadPrices();
+  await redis().set(PRICES_KEY, JSON.stringify(fresh), "EX", PRICE_TTL_SECONDS);
+  return Object.keys(fresh).length;
 }
 
 export interface PerpCandle {
@@ -251,47 +133,23 @@ export interface PerpCandle {
   close: number;
 }
 
-const RESOLUTIONS: Record<string, { res: string; seconds: number }> = {
-  "1m": { res: "1", seconds: 60 },
-  "5m": { res: "5", seconds: 300 },
-  "15m": { res: "15", seconds: 900 },
-  "1h": { res: "60", seconds: 3600 },
-  "4h": { res: "240", seconds: 14_400 },
-  "1d": { res: "1D", seconds: 86_400 },
+const INTERVALS: Record<string, { interval: string; seconds: number }> = {
+  "1m": { interval: "1m", seconds: 60 },
+  "5m": { interval: "5m", seconds: 300 },
+  "15m": { interval: "15m", seconds: 900 },
+  "1h": { interval: "1h", seconds: 3600 },
+  "4h": { interval: "4h", seconds: 14_400 },
+  "1d": { interval: "1d", seconds: 86_400 },
 };
 
-export async function perpCandles(
-  pairIndex: number,
-  timeframe: string,
-): Promise<PerpCandle[]> {
-  const { markets } = await catalog();
-  const m = markets.find((x) => x.pairIndex === pairIndex);
-  const tf = RESOLUTIONS[timeframe] ?? RESOLUTIONS["15m"]!;
-  if (!m) return [];
-  return cachedJson(
-    `perps:candles:${pairIndex}:${timeframe}`,
-    Math.min(tf.seconds, 60),
-    async () => {
-      const now = Math.floor(Date.now() / 1000);
-      const raw = (await verantaReader().markets.candles(
-        m.feedSymbol,
-        tf.res,
-        now - tf.seconds * 300,
-        now,
-      )) as Array<{
-        time: number;
-        open: number;
-        high: number;
-        low: number;
-        close: number;
-      }>;
-      return (Array.isArray(raw) ? raw : []).map((c) => ({
-        time: Math.floor(c.time / 1000),
-        open: c.open,
-        high: c.high,
-        low: c.low,
-        close: c.close,
-      }));
-    },
-  );
+export async function perpCandles(symbol: string, timeframe: string): Promise<PerpCandle[]> {
+  if (!(await catalog()).some((m) => m.symbol === symbol)) return [];
+  const tf = INTERVALS[timeframe] ?? INTERVALS["15m"]!;
+  return cachedJson(`perps:candles:${symbol}:${timeframe}`, Math.min(tf.seconds, 60), async () => {
+    const start = Date.now() - tf.seconds * 300 * 1000;
+    const raw = await pacificaCandles(symbol, tf.interval, start);
+    return raw
+      .map((c) => ({ time: Math.floor(c.t / 1000), open: Number(c.o), high: Number(c.h), low: Number(c.l), close: Number(c.c) }))
+      .filter((c) => c.open > 0 && c.close > 0);
+  });
 }

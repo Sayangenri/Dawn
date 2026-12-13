@@ -3,8 +3,15 @@ import { env } from "./env";
 
 let client: Redis | undefined;
 
+/**
+ * Every key this app writes starts with this, so the Solana build can share a Redis with the Base build
+ * (or anything else) without either reading the other's caches, leases or quotes. ioredis adds it to keys,
+ * but not to pub/sub channel names, so CHANNELS carries it by hand.
+ */
+export const REDIS_PREFIX = "fl:";
+
 export function redis(): Redis {
-  if (!client) client = new Redis(env().REDIS_URL, { maxRetriesPerRequest: 3, lazyConnect: false });
+  if (!client) client = new Redis(env().REDIS_URL, { maxRetriesPerRequest: 3, lazyConnect: false, keyPrefix: REDIS_PREFIX });
   return client;
 }
 
@@ -18,12 +25,16 @@ export async function closeRedis() {
   client = undefined;
 }
 
+const USER_CHANNEL = `${REDIS_PREFIX}chan:user:`;
+
 export const CHANNELS = {
-  ticks: "chan:ticks",
-  theses: "chan:theses",
-  stats: "chan:stats",
-  user: (userId: string) => `chan:user:${userId}`,
-  userPattern: "chan:user:*",
+  ticks: `${REDIS_PREFIX}chan:ticks`,
+  theses: `${REDIS_PREFIX}chan:theses`,
+  stats: `${REDIS_PREFIX}chan:stats`,
+  user: (userId: string) => `${USER_CHANNEL}${userId}`,
+  userPattern: `${USER_CHANNEL}*`,
+  /** The user id in a channel name from userPattern, or null if it isn't one. */
+  userIdFrom: (channel: string) => (channel.startsWith(USER_CHANNEL) ? channel.slice(USER_CHANNEL.length) : null),
 } as const;
 
 export const KEYS = {

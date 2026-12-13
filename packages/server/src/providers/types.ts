@@ -1,5 +1,5 @@
-import { HOME_CHAIN } from "@frontrun/core";
-import type { ChainKey, ExecStep, ProviderId, StepResult, TradeStatus } from "@frontrun/core";
+import { HOME_CHAIN } from "@firstlight/core";
+import type { ChainKey, ExecStep, ProviderId, StepResult, TradeStatus } from "@firstlight/core";
 
 export interface RouteRequest {
   side: "buy" | "sell";
@@ -10,18 +10,13 @@ export interface RouteRequest {
   usdcIn?: string;
   /** Tokens to sell, on sells. */
   qtyIn?: string;
-  /** The user's EVM address: their Arc balance and their wallet on any other EVM chain. */
+  /** The user's EVM wallet: where tokens bought on EVM chains land, and what sells them. */
   evmAddress: string;
   solanaAddress: string | null;
   /** Live USD price of the token, used for value estimates and impact checks. */
   priceUsd: string;
   notionalUsd: string;
-  /**
-   * Only routes where the wallet sends the transaction itself, so it carries the Builder Codes. Set for AI agents
-   * on the home chain: every agent trade there has to be attributed on Base. Relayer fills (Flash) can't carry them.
-   */
-  ownWalletOnly?: boolean;
-  /** What this trades against when it isn't USDC on Arc. Only a step of a two-step route sets this, and usdcIn is then in this asset. */
+  /** What this trades against when it isn't Solana USDC. Only a step of a two-step route sets this, and usdcIn is then in this asset. */
   contra?: { chain: ChainKey; asset: string; decimals: number };
 }
 
@@ -77,7 +72,7 @@ export interface StatusUpdate {
   feeUsd?: string;
   /** What the app itself earned on this fill. */
   revenueUsd?: string;
-  /** Cost paid on top of usdIn or out of usdOut, like Arc gas on a direct swap. Goes into PnL. */
+  /** Cost paid on top of usdIn or out of usdOut, like gas the wallet paid itself. Goes into PnL. */
   extraCostUsd?: string;
   srcTx?: string;
   dstTx?: string;

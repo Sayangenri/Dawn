@@ -11,12 +11,12 @@ const vault = vi.hoisted(() => {
   const bytes = [...Buffer.from(jwk.d!, "base64url"), ...Buffer.from(jwk.x!, "base64url")];
   Object.assign(process.env, {
     NODE_ENV: "test",
-    DATABASE_URL: "postgres://localhost:5432/frontrun_test",
+    DATABASE_URL: "postgres://localhost:5432/firstlight_test",
     REDIS_URL: "redis://localhost:6379/15",
     AUTH_MODE: "dev",
     TRADING_MODE: "live",
     DEV_JWT_SECRET: "test-secret-test-secret-test-secret",
-    APP_ORIGIN: "http://localhost:3000",
+    APP_ORIGIN: "http://localhost:3100",
     FLASH_API_KEY: "test-key",
     FLASH_INTEGRATOR_FEE_BPS: "50",
     SOLANA_RPC_URL: "https://solana.test/rpc",
@@ -25,7 +25,7 @@ const vault = vi.hoisted(() => {
   return { publicDer: publicKey.export({ format: "der", type: "spki" }) };
 });
 
-import { closeDb, closeRedis, db, ensureSolGasForSetup, flashProvider, parseSolanaSecretKey, runMigrations, schema, solTopUpAmount, solanaKeyAddress } from "@frontrun/server";
+import { closeDb, closeRedis, db, ensureSolForTransaction, flashProvider, isSolShortfall, parseSolanaSecretKey, runMigrations, schema, solanaKeyAddress, topUpSol } from "@firstlight/server";
 import { eq, sql } from "drizzle-orm";
 
 const WALLET = "AX262Th9tP2jjm6sUC74GQMvTRCkZe2iaKHwzAGMgAvo";
@@ -33,6 +33,8 @@ const TRADE = "11111111-1111-4111-8111-111111111111";
 
 let balances: Record<string, number> = {};
 let sent: string[] = [];
+/** What each simulateTransaction call answers, in turn. */
+let simulations: Array<{ err: unknown; logs: string[] }> = [];
 let quotes: Array<{ flashIntegratorFeeBps?: string }> = [];
 let userId: string;
 const realFetch = globalThis.fetch;
@@ -52,6 +54,10 @@ beforeAll(async () => {
         return reply("sig123");
       }
       if (method === "getSignatureStatuses") return reply({ value: [{ err: null, confirmationStatus: "confirmed" }] });
+      if (method === "simulateTransaction") {
+        const next = simulations.shift() ?? { err: null, logs: [] };
+        return reply({ value: { ...next, unitsConsumed: 1000, accounts: [{ lamports: 5_000_000, owner: "11111111111111111111111111111111", data: ["", "base64"], executable: false }] } });
+      }
       throw new Error(`unexpected RPC ${method}`);
     }
     if (url.endsWith("flash.definitive.fi/v1/quote")) {
@@ -69,6 +75,7 @@ beforeEach(async () => {
   await db().execute(sql`truncate users, tokens, provider_events, audit_log restart identity cascade`);
   sent = [];
   quotes = [];
+  simulations = [];
   balances = { [await solanaKeyAddress(process.env.GAS_TOPUP_SOLANA_PRIVATE_KEY!)]: 1_000_000_000 };
   const [user] = await db().insert(schema.users).values({ privyId: "did:sol", username: "soluser" }).returning();
   userId = user!.id;
@@ -80,11 +87,11 @@ afterAll(async () => {
   vi.unstubAllGlobals();
 });
 
-const topUp = () => ensureSolGasForSetup({ address: WALLET, userId, tradeId: TRADE });
+const topUp = (lamports = 3_500_000n) => topUpSol({ userId, address: WALLET, lamports, tradeId: TRADE, purpose: "test" });
 
 describe("the Solana gas vault", () => {
-  it("tops an empty wallet up, signed by the vault, and records it", async () => {
-    expect(await topUp()).toBe(true);
+  it("tops a wallet up, signed by the vault, and records it", async () => {
+    expect(await topUp()).toBe("sig123");
     expect(sent).toHaveLength(1);
 
     // A real signed transaction: the signature has to check out against the vault's key.
@@ -102,13 +109,11 @@ describe("the Solana gas vault", () => {
     expect(rows[0]).toMatchObject({ chain: "solana", amountWei: "3500000", txHash: "sig123", tradeId: TRADE });
   });
 
-  it("only sends what's missing, and nothing when there's enough", async () => {
-    expect(solTopUpAmount(0)).toBe(3_500_000);
-    expect(solTopUpAmount(2_000_000)).toBe(1_500_000);
-    expect(solTopUpAmount(3_000_000)).toBe(0);
-    balances[WALLET] = 3_200_000;
-    expect(await topUp()).toBe(false);
-    expect(sent).toHaveLength(0);
+  it("never sends more than one top-up's cap, whatever is asked", async () => {
+    await topUp(900_000_000n);
+    const amount = Buffer.alloc(8);
+    amount.writeBigUInt64LE(50_000_000n);
+    expect(Buffer.from(sent[0]!, "base64").includes(amount)).toBe(true);
   });
 
   it("stops at the daily limit, so nobody can keep draining the vault", async () => {
@@ -119,7 +124,7 @@ describe("the Solana gas vault", () => {
 
   it("sends nothing when the vault can't afford it", async () => {
     balances = {};
-    await expect(topUp()).rejects.toThrow(/out of SOL/);
+    await expect(topUp()).rejects.toMatchObject({ code: "gas_unavailable" });
     expect(sent).toHaveLength(0);
   });
 
@@ -127,6 +132,43 @@ describe("the Solana gas vault", () => {
     const bytes = parseSolanaSecretKey(process.env.GAS_TOPUP_SOLANA_PRIVATE_KEY!);
     expect(bytes).toHaveLength(64);
     expect(() => parseSolanaSecretKey("[1,2,3]")).toThrow(/64 bytes/);
+  });
+});
+
+describe("covering a transaction's SOL", () => {
+  const cover = () => ensureSolForTransaction({ userId, address: WALLET, transactionBase64: "dHg=", tradeId: TRADE, purpose: "test" });
+
+  it("tells a SOL shortfall apart from a USDC one", () => {
+    expect(isSolShortfall("AccountNotFound", [])).toBe(true);
+    expect(isSolShortfall({ InsufficientFundsForRent: { account_index: 0 } }, [])).toBe(true);
+    expect(isSolShortfall("InsufficientFundsForFee", [])).toBe(true);
+    expect(isSolShortfall({ InstructionError: [2, { Custom: 1 }] }, ["Transfer: insufficient lamports 1000, need 24000000"])).toBe(true);
+    // The token program's wording when USDC is short. More SOL wouldn't help.
+    expect(isSolShortfall({ InstructionError: [3, { Custom: 1 }] }, ["Program log: Error: insufficient funds"])).toBe(false);
+  });
+
+  it("sends nothing when the transaction already runs", async () => {
+    simulations = [{ err: null, logs: [] }];
+    await cover();
+    expect(sent).toHaveLength(0);
+  });
+
+  it("tops up exactly what rent was short, plus room for the fee, then checks again", async () => {
+    simulations = [
+      { err: { InstructionError: [2, { Custom: 1 }] }, logs: ["Transfer: insufficient lamports 1000, need 24001000"] },
+      { err: null, logs: [] },
+    ];
+    await cover();
+    expect(sent).toHaveLength(1);
+    const amount = Buffer.alloc(8);
+    amount.writeBigUInt64LE(25_000_000n);
+    expect(Buffer.from(sent[0]!, "base64").includes(amount)).toBe(true);
+  });
+
+  it("refuses, and sends no SOL, when the transaction fails for another reason", async () => {
+    simulations = [{ err: { InstructionError: [3, { Custom: 1 }] }, logs: ["Program log: Error: insufficient funds"] }];
+    await expect(cover()).rejects.toMatchObject({ code: "would_fail" });
+    expect(sent).toHaveLength(0);
   });
 });
 

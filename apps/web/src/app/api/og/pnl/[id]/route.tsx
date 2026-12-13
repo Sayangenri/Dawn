@@ -1,10 +1,10 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { formatCardPct, formatPrice, pnlCardTier, type TradeCardView } from "@frontrun/core";
+import { formatCardPct, formatPrice, pnlCardTier, type TradeCardView } from "@firstlight/core";
 import { ImageResponse } from "next/og";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
-const APP_URL = process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000";
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4100";
+const APP_URL = process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3100";
 
 const files = new Map<string, Promise<Buffer>>();
 function brandFile(path: string): Promise<Buffer> {
@@ -67,18 +67,18 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
         <img src={`data:image/jpeg;base64,${photo.toString("base64")}`} alt="" width={614} height={675} style={{ position: "absolute", top: 0, right: 0, width: 614, height: 675, objectFit: "cover" }} />
         <div style={{ display: "flex", flexDirection: "column", justifyContent: "space-between", padding: "52px 56px", width: "100%", height: "100%" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-            <svg width={32} height={23} viewBox="0 0 580 416">
+            <svg width={32} height={24} viewBox="0 0 40 30">
               <defs>
-                <linearGradient id="mark" x1="0" y1="0" x2="1" y2="1">
-                  <stop offset="0" stopColor="#00f5a0" />
-                  <stop offset="1" stopColor="#00d0ea" />
+                <linearGradient id="mark" gradientUnits="userSpaceOnUse" x1="0" y1="2" x2="0" y2="23">
+                  <stop offset="0" stopColor="#b8a2ff" />
+                  <stop offset="1" stopColor="#ffb37a" />
                 </linearGradient>
               </defs>
-              <path fill="#f5f4f7" d="M0 0 237 208 0 416Z" />
-              <path fill="url(#mark)" d="M234 0 495 208 234 416Z" />
-              <rect fill="url(#mark)" x="522" width="58" height="416" rx="10" />
+              <path fill="url(#mark)" d="M9 23a11 11 0 0 1 22 0Z" />
+              <path stroke="url(#mark)" strokeWidth="2.4" strokeLinecap="round" d="M20 2.5v4M7.6 7.6l2.8 2.8M32.4 7.6l-2.8 2.8" />
+              <rect fill="#f6f4fb" x="2" y="24.6" width="36" height="2.8" rx="1.4" />
             </svg>
-            <div style={{ fontSize: 28, fontWeight: 500, letterSpacing: 1 }}>FRONTRUN</div>
+            <div style={{ fontSize: 28, fontWeight: 500, letterSpacing: 1 }}>FIRSTLIGHT</div>
           </div>
           <div style={{ display: "flex", flexDirection: "column" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 16 }}>

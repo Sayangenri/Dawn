@@ -1,19 +1,23 @@
 import { useId } from "react";
 
-/** The logo: a white play arrow, then the gradient arrow and bar it's running ahead to. */
+/** The logo: the first sliver of sun over the horizon, violet sky into peach light, with three short rays. */
 export function LogoMark({ width = 24, className = "" }: { width?: number; className?: string }) {
   const id = useId();
   return (
-    <svg width={width} height={width * (416 / 580)} viewBox="0 0 580 416" aria-hidden className={className}>
+    <svg width={width} height={width * (30 / 40)} viewBox="0 0 40 30" aria-hidden className={className}>
       <defs>
-        <linearGradient id={id} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#00f5a0" />
-          <stop offset="1" stopColor="#00d0ea" />
+        <linearGradient id={id} gradientUnits="userSpaceOnUse" x1="0" y1="2" x2="0" y2="23">
+          <stop offset="0" stopColor="#b8a2ff" />
+          <stop offset="1" stopColor="#ffb37a" />
         </linearGradient>
       </defs>
-      <path fill="#f5f4f7" d="M0 0 237 208 0 416Z" />
-      <path fill={`url(#${id})`} d="M234 0 495 208 234 416Z" />
-      <rect fill={`url(#${id})`} x="522" width="58" height="416" rx="10" />
+      <path fill={`url(#${id})`} d="M9 23a11 11 0 0 1 22 0Z" />
+      <g stroke={`url(#${id})`} strokeWidth="2.4" strokeLinecap="round">
+        <path d="M20 2.5v4" />
+        <path d="M7.6 7.6l2.8 2.8" />
+        <path d="M32.4 7.6l-2.8 2.8" />
+      </g>
+      <rect fill="#f6f4fb" x="2" y="24.6" width="36" height="2.8" rx="1.4" />
     </svg>
   );
 }
@@ -39,7 +43,7 @@ export function Wordmark({ size = 22 }: { size?: number }) {
   return (
     <span className="flex items-center gap-2">
       <LogoMark width={size} />
-      <span className="font-display text-lg font-semibold tracking-tight">frontrun</span>
+      <span className="font-display text-lg font-semibold tracking-tight">firstlight</span>
     </span>
   );
 }

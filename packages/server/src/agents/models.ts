@@ -1,4 +1,4 @@
-import type { AgentModelView } from "@frontrun/core";
+import type { AgentModelView } from "@firstlight/core";
 import { env } from "../env";
 import { AppError } from "../errors";
 import { fetchJson } from "../http";
@@ -127,7 +127,7 @@ export async function chatWithModel(model: string, messages: ChatMessage[], tool
   if (!e.OPENROUTER_API_KEY) throw new Error("OPENROUTER_API_KEY is not set.");
   const res = await fetchJson<GatewayResponse>(`${GATEWAY}/chat/completions`, {
     method: "POST",
-    headers: { authorization: `Bearer ${e.OPENROUTER_API_KEY}`, "x-title": "Front Run" },
+    headers: { authorization: `Bearer ${e.OPENROUTER_API_KEY}`, "x-title": "Firstlight" },
     body: { model, messages, tools, tool_choice: "auto", max_tokens: 1500, usage: { include: true } },
     timeoutMs: 120_000,
     retries: 1,

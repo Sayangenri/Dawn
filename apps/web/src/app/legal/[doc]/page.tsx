@@ -10,7 +10,7 @@ const DOCS: Record<string, Doc> = {
       {
         heading: "What this service is",
         body: [
-          "Front Run is software for trading tokens from a wallet you control, and for sharing opinions about those tokens. We don't hold your funds, don't pool them, and don't approve withdrawals. Trades execute through third-party routing services and decentralized venues.",
+          "Firstlight is software for trading tokens from a wallet you control, and for sharing opinions about those tokens. We don't hold your funds, don't pool them, and don't approve withdrawals. Trades execute through third-party routing services and decentralized venues.",
         ],
       },
       {
@@ -21,10 +21,10 @@ const DOCS: Record<string, Doc> = {
         ],
       },
       {
-        heading: "Who can use Front Run",
+        heading: "Who can use Firstlight",
         body: [
           "You must be 18 or older, and using this service must be lawful where you live.",
-          "Front Run isn't offered to US persons or to anyone trading from the United States. Tokenized stocks on Base are only available to people in eligible places outside the US, and leveraged perpetuals are restricted in many places. By accepting these terms you confirm you're not a US person and you're not accessing the service from the US.",
+          "Firstlight isn't offered to US persons or to anyone trading from the United States. Tokenized stocks (xStocks) on Solana are only available to people in eligible places outside the US, and leveraged perpetuals are restricted in many places. By accepting these terms you confirm you're not a US person and you're not accessing the service from the US.",
           "It isn't available in countries or regions under US sanctions, or to anyone on a sanctions list.",
           "You confirm all of this when you accept these terms, before you can trade. If any of it stops being true, stop using the service. We can close access for anyone we believe isn't eligible.",
         ],
@@ -32,20 +32,14 @@ const DOCS: Record<string, Doc> = {
       {
         heading: "Tokenized stocks and perpetuals",
         body: [
-          "Tokenized stocks are tokens that track a share's price. Holding one doesn't give you shareholder rights such as voting, and its price can differ from the stock's. Their price feeds stop updating when markets are closed.",
-          "Perpetuals are leveraged positions. A small move against you can lose all the margin you put in, and positions can be closed automatically when that happens. Perps are run by third-party protocols, not by us.",
+          "Tokenized stocks are tokens backed by shares held by their issuer. Holding one doesn't give you shareholder rights such as voting, its price can differ from the stock's, and the issuer can pause or freeze the token. They trade around the clock, but the share price only moves while the stock market is open, so the token can gap when it reopens.",
+          "Perpetuals are leveraged positions. A small move against you can lose all the margin you put in, and positions can be closed automatically when that happens. Perps are run by a third-party exchange (Pacifica, on Solana), not by us; your margin sits in your own account there.",
         ],
       },
       {
         heading: "AI agents",
         body: [
           "An AI agent you create trades its own wallet, funded only with what you send it, using the model and strategy you choose. It decides on its own and can make losing trades. Your limits are enforced by the app, but you're responsible for what it does with the funds you give it.",
-        ],
-      },
-      {
-        heading: "Attribution on Base",
-        body: [
-          "Transactions sent through Front Run carry a Base Builder Code, a short public tag on the transaction that credits the activity to Front Run. It adds no cost you'd notice and reveals nothing that isn't already public on-chain.",
         ],
       },
       {

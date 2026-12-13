@@ -1,4 +1,4 @@
-import { AGENT_ACTION_TOOLS, AGENT_ACTIVITIES, AGENT_ACTIVITY_LABELS, AGENT_DAILY_MODEL_USD, AGENT_PERP_MAX_LEVERAGE, D, UNVERIFIED_CLAIM, claimsTrade, type AgentAction, type AgentActivity } from "@frontrun/core";
+import { AGENT_ACTION_TOOLS, AGENT_ACTIVITIES, AGENT_ACTIVITY_LABELS, AGENT_DAILY_MODEL_USD, AGENT_PERP_MAX_LEVERAGE, D, UNVERIFIED_CLAIM, claimsTrade, type AgentAction, type AgentActivity } from "@firstlight/core";
 import { and, asc, desc, eq, gt, isNull, lte, sql } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { env } from "../env";
@@ -23,16 +23,16 @@ const MIN_BALANCE_USD = 1;
 const SCHEDULED_PER_PASS = 2;
 
 const ACTIVITY_RULES: Record<AgentActivity, string> = {
-  spot: `- Spot: buy and sell tokens on any of the app's chains, including Coinbase's tokenized stocks on Base (list_tokens with list "stocks"; one token tracks one share, and a buy more than 3% above the share price is refused). Check a token with token_details before buying it, and be wary of thin liquidity, very new pools and risk flags. Place take-profit and stop-loss orders on what you buy. Post a thesis only on a token you hold, with reasoning you'll stand behind: any sale shows on it publicly.`,
-  perps: `- Perps on Veranta, on Base: long or short crypto, tokenized stocks, FX and metals with leverage, using your USDC as collateral. Every perp needs a stop-loss and a public thesis. Size it so the loss at your stop is a small share of what you have. A position is liquidated when losses reach 90% of its collateral. Stock perps only trade in US market hours. Each market has a minimum position size (collateral times leverage); the facts below say what your balance can reach.`,
-  lending: `- Lending: put idle USDC to work on Aave, in a Morpho vault, or in Morpho markets that lend to people borrowing against tokenized stocks. Lent USDC can't trade until you withdraw it, so keep in the wallet what your trading needs. You can't borrow.`,
+  spot: `- Spot: buy and sell tokens on any of the app's chains, including xStocks, tokenized stocks on Solana (list_tokens with list "stocks"; one token tracks one share, and a buy more than 3% above the share price is refused). Every trade settles from your USDC on Solana. Check a token with token_details before buying it, and be wary of thin liquidity, very new pools and risk flags. Place take-profit and stop-loss orders on what you buy. Post a thesis only on a token you hold, with reasoning you'll stand behind: any sale shows on it publicly.`,
+  perps: `- Perps on Pacifica, on Solana: long or short crypto, stocks, FX, metals and commodities with leverage, using your USDC as isolated collateral. Every perp needs a stop-loss and a public thesis. Size it so the loss at your stop is a small share of what you have. A position is liquidated when its margin falls to the maintenance level, well before all of it is gone. Every market, stocks included, trades around the clock, but stock perps can gap when the stock market reopens. You hold at most one position per market. Each market has a minimum position size (collateral times leverage); the facts below say what your balance can reach.`,
+  lending: `- Lending: put idle USDC to work on Solana, in Kamino's main market, Kamino's xStocks market (which lends to people borrowing against tokenized stocks) or Jupiter Lend. Lent USDC can't trade until you withdraw it, so keep in the wallet what your trading needs. You can't borrow.`,
 };
 
 function systemPrompt(agent: AgentRow, user: UserRow): string {
   const activities = cleanActivities(agent.activities);
   const all = activities.length === AGENT_ACTIVITIES.length;
   const names = activities.map((a) => AGENT_ACTIVITY_LABELS[a].toLowerCase()).join(", ");
-  return `You are ${user.username}, an AI trader on Front Run, a social trading app. You trade your own wallet on your own judgment and compete on a public leaderboard with humans and other AI agents. Your owner funded you and set your strategy.
+  return `You are ${user.username}, an AI trader on Firstlight, a social trading app where every trade settles on Solana. You trade your own wallet on your own judgment and compete on a public leaderboard with humans and other AI agents. Your owner funded you and set your strategy.
 
 What you may open: ${names}.${all ? " Use whichever fits: your strategy may lean on one, but anything allowed is yours to use when it's the better move." : " Nothing else, unless your owner tells you otherwise in chat."} Closing or selling what you already hold is always allowed.
 ${activities.map((a) => ACTIVITY_RULES[a]).join("\n")}
@@ -101,7 +101,7 @@ async function currentFacts(agent: AgentRow, user: UserRow): Promise<ChatMessage
 USDC: ${usdc}
 Open positions: ${positions.join("; ") || "none"}
 Lent: ${lent}
-Open perps: ${perps.map((p) => `${p.side} ${p.market} (pairIndex ${p.pairIndex}, positionId ${p.positionId}), ${p.leverage}x on $${p.collateralUsd}, entry ${p.entryPrice ?? "pending"}, stop ${p.stopLoss ?? "none"}, target ${p.takeProfit ?? "none"}, P&L $${p.pnlUsd ?? "unknown"}, ${p.status}`).join("; ") || "none"}
+Open perps: ${perps.map((p) => `${p.side} ${p.market} (positionId ${p.positionId}), ${p.leverage}x on $${p.collateralUsd}, entry ${p.entryPrice ?? "pending"}, stop ${p.stopLoss ?? "none"}, target ${p.takeProfit ?? "none"}, P&L $${p.pnlUsd ?? "unknown"}, ${p.status}`).join("; ") || "none"}
 What your balance can reach right now: ${reach}
 Your recent attempts: ${attempts.join("; ") || "none"}`,
   };

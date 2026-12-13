@@ -4,15 +4,14 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 vi.hoisted(() => {
   Object.assign(process.env, {
     NODE_ENV: "test",
-    DATABASE_URL: "postgres://localhost:5432/frontrun_test",
+    DATABASE_URL: "postgres://localhost:5432/firstlight_test",
     REDIS_URL: "redis://localhost:6379/15",
     AUTH_MODE: "dev",
     TRADING_MODE: "live",
     DEV_JWT_SECRET: "test-secret-test-secret-test-secret",
-    APP_ORIGIN: "http://localhost:3000",
+    APP_ORIGIN: "http://localhost:3100",
     FLASH_API_KEY: "test-key",
     FLASH_INTEGRATOR_FEE_BPS: "50",
-    UNISWAP_API_KEY: "",
     PIMLICO_API_KEY: "",
     GAS_TOPUP_PRIVATE_KEY: "",
   });
@@ -24,9 +23,9 @@ vi.mock("../../../packages/server/src/trading/signer", async (original) => ({
   ...(await original<object>()),
   serverSigningConfigured: () => true,
   solanaSigningConfigured: () => true,
-  loadSigningWallets: async () => ({ evmWalletId: "wallet", evmAddress: WALLET, solanaWalletId: null, solanaAddress: null }),
+  loadSigningWallets: async () => ({ evmWalletId: "wallet", evmAddress: WALLET, solanaWalletId: "sol-wallet", solanaAddress: SOL_WALLET }),
   performServerStep: async (_wallets: unknown, step: { id: string; kind: string }) =>
-    step.kind === "evm_tx" ? { id: step.id, txHash: `0x${step.id}` } : { id: step.id, signature: `0xsigned-${step.id}` },
+    step.kind === "evm_tx" ? { id: step.id, txHash: `0x${step.id}` } : { id: step.id, signature: `signed-${step.id}` },
 }));
 
 vi.mock("../../../packages/server/src/onchain", async (original) => ({
@@ -36,15 +35,16 @@ vi.mock("../../../packages/server/src/onchain", async (original) => ({
   homeUsdcBalance: async () => 100_000_000n,
 }));
 
-import { FLASH_ALLOWANCE_ARC, HOME_USDC as ARC_USDC, TWO_STEP_CONNECTORS, toBaseUnits } from "@frontrun/core";
-import { KEYS, applyGuardrails, closeDb, closeRedis, db, executeTrade, flashProvider, isTwoStep, pollActiveTrades, redis, runMigrations, schema, type TwoStepRoute } from "@frontrun/server";
+import { FLASH_ALLOWANCE, HOME_USDC, TWO_STEP_CONNECTORS, toBaseUnits } from "@firstlight/core";
+import { KEYS, applyGuardrails, closeDb, closeRedis, db, executeTrade, flashProvider, isTwoStep, pollActiveTrades, redis, runMigrations, schema, type TwoStepRoute } from "@firstlight/server";
 import { and, eq, isNull, sql } from "drizzle-orm";
 
 const WALLET = "0xd3be5751936348f00fd2721487813c64fbe37618";
+const SOL_WALLET = "AX262Th9tP2jjm6sUC74GQMvTRCkZe2iaKHwzAGMgAvo";
 const NVDA = "0xd0601ce157db5bdc3162bbac2a2c8af5320d9eec";
 const USDG = TWO_STEP_CONNECTORS.robinhood!.address;
 /** approve(Flash's allowance contract, max). */
-const APPROVE_FLASH = `0x095ea7b3${FLASH_ALLOWANCE_ARC.slice(2).toLowerCase().padStart(64, "0")}${"f".repeat(64)}`;
+const APPROVE_FLASH = `0x095ea7b3${FLASH_ALLOWANCE.slice(2).toLowerCase().padStart(64, "0")}${"f".repeat(64)}`;
 
 interface FlashOrderBody {
   targetAsset: string;
@@ -64,7 +64,7 @@ let secondOrderQuoteRate = 0.98;
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 function flashQuote(body: FlashOrderBody) {
-  if (body.contraChain === "base" && body.targetAsset === NVDA) return json({ error: { code: "NOT_FOUND", message: "flash quote failed: no bridge routes available for this cross-chain transfer" } }, 404);
+  if (body.contraChain === "solana" && body.targetAsset === NVDA) return json({ error: { code: "NOT_FOUND", message: "flash quote failed: no bridge routes available for this cross-chain transfer" } }, 404);
   const spent = body.side === "sell" ? body.targetAsset : body.contraAsset;
   const decimals = spent === NVDA ? 18 : 6;
   const stable = body.targetAsset === USDG || body.contraAsset === USDG;
@@ -79,14 +79,19 @@ function flashQuote(body: FlashOrderBody) {
     to: { amount: outAmount.toFixed(decimals === 18 ? 6 : 18), notional: outUsd.toFixed(6) },
     fees: { estimatedFeeNotional: body.flashIntegratorFeeBps ? "0.02" : "0" },
     estimatedPriceImpact: "0.01",
-    evm: {
-      approveTx: spent === ARC_USDC ? null : { to: spent, data: APPROVE_FLASH },
-      orderTypedData: JSON.stringify({
-        domain: { name: "DefinitiveFlashAllowance", chainId: spent === ARC_USDC ? 8453 : 4663, verifyingContract: FLASH_ALLOWANCE_ARC },
-        primaryType: "FlashOrder",
-        message: { swapper: body.funderAddress, fromToken: spent, fromAmount: toBaseUnits(body.qty, decimals).toString() },
-      }),
-    },
+    // Spending Solana USDC means a Solana order to sign; spending a Robinhood token means an EVM one.
+    ...(spent === HOME_USDC
+      ? { svm: { orderMessage: `DFS|${body.qty}`, nonce: "1", deadline: "2" } }
+      : {
+          evm: {
+            approveTx: { to: spent, data: APPROVE_FLASH },
+            orderTypedData: JSON.stringify({
+              domain: { name: "DefinitiveFlashAllowance", chainId: 4663, verifyingContract: FLASH_ALLOWANCE },
+              primaryType: "FlashOrder",
+              message: { swapper: body.funderAddress, fromToken: spent, fromAmount: toBaseUnits(body.qty, decimals).toString() },
+            }),
+          },
+        }),
   });
 }
 
@@ -112,7 +117,7 @@ async function placeTrade(side: "buy" | "sell") {
     decimals: 18,
     ...(side === "sell" ? { qtyIn: "0.02" } : { usdcIn: "4" }),
     evmAddress: WALLET,
-    solanaAddress: null,
+    solanaAddress: SOL_WALLET,
     priceUsd: "186",
     notionalUsd: side === "sell" ? "3.72" : "4",
   };
@@ -179,7 +184,7 @@ afterAll(async () => {
 });
 
 describe("selling a token Flash can't bridge directly", () => {
-  it("sells into the stablecoin, then brings that to Arc, and records one trade", async () => {
+  it("sells into the stablecoin, then brings that to Solana USDC, and records one trade", async () => {
     const trade = await placeTrade("sell");
     expect(placed).toHaveLength(1);
     expect(placed[0]).toMatchObject({ targetAsset: NVDA, contraAsset: USDG, contraChain: "robinhood", side: "sell", qty: "0.02" });
@@ -195,7 +200,7 @@ describe("selling a token Flash can't bridge directly", () => {
     expect((await tradeRow(trade.id)).status).toBe("source_confirmed");
     await tick();
     expect(placed).toHaveLength(2);
-    expect(placed[1]).toMatchObject({ targetAsset: USDG, contraAsset: ARC_USDC, contraChain: "base", side: "sell", qty: "3.6", flashIntegratorFeeBps: "50" });
+    expect(placed[1]).toMatchObject({ targetAsset: USDG, contraAsset: HOME_USDC, contraChain: "solana", side: "sell", qty: "3.6", funderAddress: WALLET, flashIntegratorFeeBps: "50" });
 
     fills["order-2"] = filled("3.6", "3.55", "0xbridged", "0.018");
     await tick();
@@ -331,9 +336,9 @@ describe("selling a token Flash can't bridge directly", () => {
 });
 
 describe("buying a token Flash can't bridge directly", () => {
-  it("buys the stablecoin from Arc, then the token, and records one trade", async () => {
+  it("buys the stablecoin with Solana USDC, then the token, and records one trade", async () => {
     const trade = await placeTrade("buy");
-    expect(placed[0]).toMatchObject({ targetAsset: USDG, contraAsset: ARC_USDC, contraChain: "base", side: "buy", qty: "4", flashIntegratorFeeBps: "50" });
+    expect(placed[0]).toMatchObject({ targetAsset: USDG, contraAsset: HOME_USDC, contraChain: "solana", side: "buy", qty: "4", funderAddress: SOL_WALLET, flashIntegratorFeeBps: "50" });
 
     fills["order-1"] = filled("3.9", "4", "0xbridged", "0.02");
     await tick();

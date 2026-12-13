@@ -1,5 +1,5 @@
-import { APP_NAME, CAP_DEFAULTS, CHAINS, COPY_BUY_CAP_USD, FLASH_ALLOWANCE, HOME_CHAIN, HOME_USDC, type PublicConfig } from "@frontrun/core";
-import { gaslessEnabled, db, env, providerAvailability, redis, schema, serverSigningConfigured } from "@frontrun/server";
+import { APP_NAME, CAP_DEFAULTS, CHAINS, COPY_BUY_CAP_USD, FLASH_ALLOWANCE, HOME_CHAIN, HOME_USDC, type PublicConfig } from "@firstlight/core";
+import { feePayerAddress, gaslessEnabled, db, env, providerAvailability, redis, schema, serverSigningConfigured } from "@firstlight/server";
 import { sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 
@@ -21,6 +21,7 @@ export async function registerSystemRoutes(app: FastifyInstance) {
       privyAppId: e.PRIVY_APP_ID ?? null,
       signerId: serverSigningConfigured() ? (e.PRIVY_SIGNER_ID ?? null) : null,
       gasless: gaslessEnabled(),
+      solanaFeePayer: await feePayerAddress(),
       policyIds: e.PRIVY_POLICY_IDS?.split(",").map((p) => p.trim()).filter(Boolean) ?? [],
       solanaPolicyIds: e.PRIVY_SOLANA_POLICY_IDS?.split(",").map((p) => p.trim()).filter(Boolean) ?? [],
       vapidPublicKey: e.VAPID_PUBLIC_KEY ?? null,
@@ -29,7 +30,7 @@ export async function registerSystemRoutes(app: FastifyInstance) {
       caps: { perTradeUsd: CAP_DEFAULTS.perTradeUsd, dailyUsd: CAP_DEFAULTS.dailyUsd, grantDays: CAP_DEFAULTS.grantDays },
       copyBuyCapUsd: COPY_BUY_CAP_USD,
       flashSpender: FLASH_ALLOWANCE,
-      bridgeUrlTemplate: `https://jumper.exchange/?toChain=${CHAINS[HOME_CHAIN].chainId}&toToken=${HOME_USDC}&toAddress={address}`,
+      bridgeUrlTemplate: `https://jumper.exchange/?toChain=${CHAINS[HOME_CHAIN].lifiId}&toToken=${HOME_USDC}&toAddress={address}`,
     };
   });
 

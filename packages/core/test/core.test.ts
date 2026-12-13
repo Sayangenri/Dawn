@@ -1,14 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
-  ARC_GAS_RESERVE_USDC6,
   D,
-  arcNativeToUsdc6,
+  SOL_SELL_RESERVE_LAMPORTS,
   cleanAmountInput,
   fromBaseUnits,
   maxSpendableUsdc6,
   parseAmountInput,
+  sellableLamports,
   toBaseUnits,
-  usdc6ToArcNative,
 } from "../src/money";
 import { checkSpendCaps, evaluateGuardrails, orderDirection, orderSide, resolveSlippage, triggerHit, triggerProblem, scoreQuote, smoothedFailureRate } from "../src/routing";
 import { accuracyPct, checkBody, positionTier, resolveOutcome, returnSincePost, thesisRankScore } from "../src/thesis";
@@ -17,19 +16,15 @@ import { formatCompactUsd, formatPct, formatPrice, formatUsd, shortAddress, time
 import { isValidAddress, normalizeAddress, tokenKey } from "../src/chains";
 import { quoteRequestSchema, usernameSchema } from "../src/schemas";
 
-describe("Arc USDC precision", () => {
-  it("keeps the 18-decimal gas side and 6-decimal ERC-20 side apart", () => {
-    expect(arcNativeToUsdc6(1_000_000_000_000_000_000n)).toBe(1_000_000n);
-    expect(usdc6ToArcNative(1_000_000n)).toBe(1_000_000_000_000_000_000n);
+describe("Solana amounts", () => {
+  it("spends all of the USDC on Max, since USDC never pays gas on Solana", () => {
+    expect(maxSpendableUsdc6(1_000_000n)).toBe(1_000_000n);
+    expect(maxSpendableUsdc6(10n, 50n)).toBe(0n);
   });
 
-  it("rounds native dust down so we never overstate a balance", () => {
-    expect(arcNativeToUsdc6(1_999_999_999_999n)).toBe(1n);
-  });
-
-  it("holds the gas reserve out of Max", () => {
-    expect(maxSpendableUsdc6(1_000_000n)).toBe(1_000_000n - ARC_GAS_RESERVE_USDC6);
-    expect(maxSpendableUsdc6(10n)).toBe(0n);
+  it("keeps a SOL reserve back when selling native SOL, never going negative", () => {
+    expect(sellableLamports(1_000_000_000n)).toBe(1_000_000_000n - SOL_SELL_RESERVE_LAMPORTS);
+    expect(sellableLamports(SOL_SELL_RESERVE_LAMPORTS - 1n)).toBe(0n);
   });
 
   it("round-trips base units without float error", () => {

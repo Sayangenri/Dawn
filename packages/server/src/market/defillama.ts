@@ -1,4 +1,4 @@
-import type { ChainKey } from "@frontrun/core";
+import type { ChainKey } from "@firstlight/core";
 import { fetchJson } from "../http";
 
 /**

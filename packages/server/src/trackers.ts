@@ -1,4 +1,4 @@
-import type { LandingVoices, TokenTweets, TrackerPostKind, TrackerPostView, TrackerSource } from "@frontrun/core";
+import type { LandingVoices, TokenTweets, TrackerPostKind, TrackerPostView, TrackerSource } from "@firstlight/core";
 import { and, desc, eq, gt, lt, sql } from "drizzle-orm";
 import { db, schema } from "./db/client";
 import { env } from "./env";

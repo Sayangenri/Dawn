@@ -4,16 +4,15 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 vi.hoisted(() => {
   Object.assign(process.env, {
     NODE_ENV: "test",
-    DATABASE_URL: "postgres://localhost:5432/frontrun_test",
+    DATABASE_URL: "postgres://localhost:5432/firstlight_test",
     REDIS_URL: "redis://localhost:6379/15",
     AUTH_MODE: "dev",
     TRADING_MODE: "paper",
     DEV_JWT_SECRET: "test-secret-test-secret-test-secret",
-    APP_ORIGIN: "http://localhost:3000",
+    APP_ORIGIN: "http://localhost:3100",
     GEO_BLOCKED_COUNTRIES: "IR,KP",
     ADMIN_TOKEN: "test-admin",
     FLASH_API_KEY: "",
-    UNISWAP_API_KEY: "",
     COINGECKO_API_KEY: "",
     PRIVY_APP_ID: "",
     PRIVY_APP_SECRET: "",
@@ -22,13 +21,14 @@ vi.hoisted(() => {
     PRIVY_POLICY_IDS: "",
     PRIVY_SOLANA_POLICY_IDS: "",
     GAS_TOPUP_PRIVATE_KEY: "",
-    THESIS_REGISTRY_ADDRESS: "",
     PIMLICO_API_KEY: "",
-    ANCHOR_RELAYER_PRIVATE_KEY: "",
+    ANCHOR_RELAYER_SOLANA_PRIVATE_KEY: "",
+    SOLANA_FEE_PAYER_PRIVATE_KEY: "",
+    GAS_TOPUP_SOLANA_PRIVATE_KEY: "",
   });
 });
 
-import { ApiClient, ApiError, TERMS_VERSION, REPUTATION_REGISTRY_ARC, tokenKey, type ChainKey, type TokenSnapshot, type TradeCardView } from "@frontrun/core";
+import { ApiClient, ApiError, TERMS_VERSION, tokenKey, type ChainKey, type TokenSnapshot, type TradeCardView } from "@firstlight/core";
 import {
   DEX_BACKGROUND_PER_MINUTE,
   DexBusyError,
@@ -42,8 +42,8 @@ import {
   pollActiveTrades,
   publish,
   redis,
-  attestArgs,
-  ledgerArgs,
+  positionMemo,
+  reputationMemo,
   resolveClosedTheses,
   syncFreshFills,
   syncThesisPositions,
@@ -53,7 +53,7 @@ import {
   runMigrations,
   schema,
   statsChanged,
-} from "@frontrun/server";
+} from "@firstlight/server";
 import { and, eq, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { io as socketClient } from "socket.io-client";
@@ -556,7 +556,7 @@ describe("buying", () => {
   it("won't fill twice if the indexer sees a trade again", async () => {
     const { client } = await loginFunded("idem");
     const { trade } = await buy(client, TOKEN_A, "10");
-    const { applyStatus } = await import("@frontrun/server");
+    const { applyStatus } = await import("@firstlight/server");
     await applyStatus(trade.id, { status: "filled", qty: "999", usdIn: "10" });
     const portfolio = await client.portfolio();
     expect(Number(portfolio.open[0]!.qty)).toBeLessThan(10);
@@ -690,7 +690,7 @@ describe("PnL", () => {
 
   it("logs failed trades without touching the position", async () => {
     const { client } = await loginFunded("failer");
-    const { applyStatus } = await import("@frontrun/server");
+    const { applyStatus } = await import("@firstlight/server");
     const quote = await client.quote({ chain: "arc", address: TOKEN_A, side: "buy", amountUsd: "10" });
     const trade = await client.executeTrade({ quoteId: quote.id, idempotencyKey: "failer-key-1", confirmed: true });
     await applyStatus(trade.id, { status: "failed", error: "nope" });
@@ -753,7 +753,7 @@ describe("theses", () => {
     await buy(client, TOKEN_A, "100");
     const thesis = await client.createThesis({ chain: "arc", address: TOKEN_A, body: "No anchor in paper mode." });
     expect(thesis.anchor).toBeNull();
-    const { anchorPendingTheses } = await import("@frontrun/server");
+    const { anchorPendingTheses } = await import("@firstlight/server");
     expect(await anchorPendingTheses()).toBe(0);
     const proof = await new ApiClient({ baseUrl }).thesisProof(thesis.id);
     expect(proof).toMatchObject({ chainId: 5042, payload: null, hash: null, txHash: null });
@@ -1046,14 +1046,12 @@ describe("live position proof", () => {
     expect(thesis.live.status).toBe("none");
   });
 
-  it("writes a change to Arc against the hash its thesis was anchored under", () => {
+  it("writes a change on Solana as a memo against the hash its thesis was anchored under", () => {
     const at = new Date("2026-11-07T00:00:00Z");
-    const args = ledgerArgs({ id: "11111111-1111-1111-1111-111111111111", action: "trim", heldBps: 6000, priceUsd: "0.012", occurredAt: at }, `0x${"a".repeat(64)}`, `0x${"b".repeat(40)}`);
-    expect(args[0]).toBe(`0x${"a".repeat(64)}`);
-    expect(args[3]).toBe(2);
-    expect(args[4]).toBe(6000);
-    expect(args[5]).toBe(12_000_000_000_000_000n);
-    expect(args[6]).toBe(BigInt(at.getTime() / 1000));
+    const memo = positionMemo({ id: "11111111-1111-1111-1111-111111111111", action: "trim", heldBps: 6000, priceUsd: "0.012", occurredAt: at }, "a".repeat(64));
+    expect(memo).toBe(`firstlight:position:v1:${"a".repeat(64)}:11111111-1111-1111-1111-111111111111:2:6000:0.012:${at.getTime() / 1000}`);
+    // SPL Memo caps a memo well above this, and short memos keep the relayer's fees down.
+    expect(Buffer.byteLength(memo)).toBeLessThan(200);
   });
 });
 
@@ -1123,20 +1121,33 @@ describe("reputation score", () => {
   it("lets anyone read a score by wallet, with no account", async () => {
     const { client } = await loginFunded("walletscore");
     await closeAt(client, "2", "3");
-    const wallet = await db().query.wallets.findFirst({ where: and(eq(schema.wallets.userId, (await client.me()).id), eq(schema.wallets.chainType, "evm")) });
-    expect(wallet).toBeTruthy();
-    const res = await fetch(`${baseUrl}/v1/reputation/${wallet!.address.toUpperCase().replace("0X", "0x")}`);
+    const me = (await client.me()).id;
+    const solana = await db().query.wallets.findFirst({ where: and(eq(schema.wallets.userId, me), eq(schema.wallets.chainType, "solana")) });
+    const evm = await db().query.wallets.findFirst({ where: and(eq(schema.wallets.userId, me), eq(schema.wallets.chainType, "evm")) });
+    expect(solana).toBeTruthy();
+    const res = await fetch(`${baseUrl}/v1/reputation/${solana!.address}`);
     expect(res.status).toBe(200);
-    const body = (await res.json()) as { username: string; closed: number; registry: string };
+    const body = (await res.json()) as { username: string; closed: number; registry: string; wallet: string };
     expect(body.username).toBe("walletscore");
     expect(body.closed).toBe(1);
-    expect(body.registry).toBe(REPUTATION_REGISTRY_ARC);
+    // No relayer key in tests, so there's no on-chain publisher to name.
+    expect(body.registry).toBe("");
+    // An EVM address finds the same person in any letter case, and the answer names their Solana wallet.
+    if (evm) {
+      const byEvm = await fetch(`${baseUrl}/v1/reputation/${evm.address.toUpperCase().replace("0X", "0x")}`);
+      expect(byEvm.status).toBe(200);
+      expect(((await byEvm.json()) as { username: string }).username).toBe("walletscore");
+    }
+    // Solana addresses are case-sensitive: a changed letter is someone else.
+    const flipped = solana!.address.replace(/[a-z]/, (c) => c.toUpperCase());
+    if (flipped !== solana!.address) expect((await fetch(`${baseUrl}/v1/reputation/${flipped}`)).status).toBe(404);
     expect((await fetch(`${baseUrl}/v1/reputation/0x${"9".repeat(40)}`)).status).toBe(404);
   });
 
-  it("writes scores to Arc in the shape the contract takes", () => {
-    const args = attestArgs(`0x${"b".repeat(40)}`, { score: 72, winRatePct: 60, avgReturnPct: -12.5, avgDrawdownPct: 8, avgHoldSeconds: 7200, feePct: 0.5, closed: 12 });
-    expect(args).toEqual([`0x${"b".repeat(40)}`, 72, 6000, -1250, 800, 7200, 50, 12]);
+  it("writes scores to Solana as a memo, in basis points", () => {
+    const wallet = "AX262Th9tP2jjm6sUC74GQMvTRCkZe2iaKHwzAGMgAvo";
+    const memo = reputationMemo(wallet, { score: 72, winRatePct: 60, avgReturnPct: -12.5, avgDrawdownPct: 8, avgHoldSeconds: 7200, feePct: 0.5, closed: 12 });
+    expect(memo).toBe(`firstlight:reputation:v1:${wallet}:72:6000:-1250:800:7200:50:12`);
   });
 
   it("puts short records aside rather than ranking them", async () => {
@@ -1322,7 +1333,7 @@ describe("copy trading", () => {
   });
 
   it("can be saved from the browser", async () => {
-    const res = await fetch(`${baseUrl}/v1/copy/sayan`, { method: "OPTIONS", headers: { origin: "http://localhost:3000", "access-control-request-method": "PUT", "access-control-request-headers": "authorization,content-type" } });
+    const res = await fetch(`${baseUrl}/v1/copy/sayan`, { method: "OPTIONS", headers: { origin: "http://localhost:3100", "access-control-request-method": "PUT", "access-control-request-headers": "authorization,content-type" } });
     expect(res.headers.get("access-control-allow-methods")).toContain("PUT");
   });
 
@@ -1532,7 +1543,7 @@ describe("platform", () => {
     const config = await new ApiClient({ baseUrl }).config();
     expect(config.tradingMode).toBe("paper");
     expect(config.providers.flash).toBe(false);
-    expect(config.providers.uniswap_direct).toBe(true);
+    expect(config.providers.jupiter).toBe(true);
     const text = JSON.stringify(config);
     expect(text).not.toContain("test-secret");
     expect(text).not.toContain("test-admin");
@@ -1669,10 +1680,14 @@ describe("analytics", () => {
   });
 });
 
-describe("moving Arc USDC to Base", () => {
-  it("has nothing to move in paper mode, where balances already live on Base", async () => {
-    const { client } = await loginFunded("arcmover");
-    expect(await client.arcMove()).toEqual({ arcUsdc: "0", pending: null });
-    await expectApiError(client.moveArcToBase(), "not_live");
+describe("withdrawing to a Solana address", () => {
+  it("is refused in paper mode, where the paper withdraw is the way out", async () => {
+    const { client } = await loginFunded("solwithdraw");
+    await expectApiError(client.prepareWithdrawal({ to: "AX262Th9tP2jjm6sUC74GQMvTRCkZe2iaKHwzAGMgAvo", amountUsd: "1" }), "paper_mode");
+  });
+
+  it("only accepts a transaction it issued", async () => {
+    const { client } = await loginFunded("solsubmit");
+    await expectApiError(client.submitSolanaTx("A".repeat(200)), "bad_transaction");
   });
 });

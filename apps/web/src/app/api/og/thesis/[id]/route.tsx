@@ -1,7 +1,7 @@
-import { CHAINS, formatCompactUsd, formatPct, formatPrice, type ThesisView } from "@frontrun/core";
+import { CHAINS, formatCompactUsd, formatPct, formatPrice, type ThesisView } from "@firstlight/core";
 import { ImageResponse } from "next/og";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4100";
 
 /** The X share card: who said it, what they hold, their entry, how it's going, and the thesis. */
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -30,7 +30,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
             <div style={{ color: "#f5f4f7", fontWeight: 600 }}>{t.author.username}</div>
             <div style={{ display: "flex" }}>{detail}</div>
           </div>
-          <div style={{ color: "#6deab2", fontWeight: 700 }}>frontrun</div>
+          <div style={{ color: "#b8a2ff", fontWeight: 700 }}>firstlight</div>
         </div>
       </div>
     ),

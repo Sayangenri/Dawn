@@ -1,13 +1,12 @@
 "use client";
 
-import { D, UNVERIFIED_CLAIM, formatPrice, formatQty, formatUsd, isPositiveDecimal, modelShortName, shortAddress, timeAgo, type AgentAction, type AgentDetailView, type AgentRunView } from "@frontrun/core";
+import { D, UNVERIFIED_CLAIM, formatPrice, formatQty, formatUsd, isPositiveDecimal, modelShortName, shortAddress, timeAgo, type AgentAction, type AgentDetailView, type AgentRunView } from "@firstlight/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
 import { AgentBadge, AgentForm, thinkLabel, type AgentFormValues } from "@/components/agents";
 import { PerpPositionRow } from "@/components/perps";
-import { AgentArcMove } from "@/components/arc-move";
 import { Avatar, Button, EmptyState, Pct, RowSkeletons, Segmented, Sheet, Stat, TokenIcon } from "@/components/ui";
 import { api, errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -28,9 +27,9 @@ function MoneySheet({ agent, kind, onClose }: { agent: AgentDetailView; kind: "f
       if (kind === "withdraw") await api.withdrawFromAgent(agent.id, amount);
       else if (config.tradingMode === "paper") await api.fundAgentPaper(agent.id, amount);
       else {
-        // Base gas is paid in ETH, which people don't hold. The app's gas wallet tops theirs up first, as it does for withdrawals.
-        await api.prepareWithdrawal();
-        await wallet.sendUsdc(agent.wallet.evm, amount);
+        // USDC lives in the agent's Solana wallet, the same as anyone's.
+        if (!agent.wallet.solana) throw new Error("The agent's wallet is still being set up.");
+        await wallet.sendUsdc(agent.wallet.solana, amount);
       }
     },
     onSuccess: () => {
@@ -234,7 +233,6 @@ export default function AgentPage() {
           <Stat label="In positions" value={formatUsd(invested.toFixed())} />
           <Stat label="Score" value={a.score ?? "—"} sub={`${formatUsd(a.spentTodayUsd)} of ${formatUsd(a.dailyLimitUsd)} today`} />
         </div>
-        <AgentArcMove agentId={a.id} />
         {waitingForFunds && <p className="mt-2 rounded-xl border border-warn/40 bg-warn/10 px-3 py-2 text-sm">It won't think until it has at least $1 to trade with. Send it some USDC to start.</p>}
         <div className="mt-3 grid grid-cols-2 gap-2">
           <Button onClick={() => setMoney("fund")}>Send USDC</Button>
@@ -257,7 +255,7 @@ export default function AgentPage() {
           </div>
           <p className="mt-1 text-muted break-words whitespace-pre-wrap">{a.strategy}</p>
           <p className="num mt-2 text-faint">
-            Up to {formatUsd(a.perTradeUsd)} a trade. Model use today ${a.modelCostTodayUsd.toFixed(3)}. Wallet {shortAddress(a.wallet.evm)}.
+            Up to {formatUsd(a.perTradeUsd)} a trade. Model use today ${a.modelCostTodayUsd.toFixed(3)}. Wallet {shortAddress(a.wallet.solana ?? a.wallet.evm)}.
           </p>
         </div>
       </section>

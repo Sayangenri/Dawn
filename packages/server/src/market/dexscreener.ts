@@ -6,7 +6,7 @@ import {
   type ChainKey,
   type TokenSnapshot,
   type WindowStats,
-} from "@frontrun/core";
+} from "@firstlight/core";
 import { fetchJson, HttpError, RateLimiter } from "../http";
 import { logger } from "../logger";
 import { redis } from "../redis";

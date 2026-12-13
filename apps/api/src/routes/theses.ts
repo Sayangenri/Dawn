@@ -1,4 +1,4 @@
-import { CHAINS, createReplySchema, createThesisSchema, isValidAddress, listThesesSchema, reportSchema, type ThesisProof, THESIS_REGISTRY_BASE, type ChainKey } from "@frontrun/core";
+import { createReplySchema, createThesisSchema, isValidAddress, listThesesSchema, reportSchema, type ThesisProof, type ChainKey } from "@firstlight/core";
 import {
   AppError,
   createReply,
@@ -6,17 +6,17 @@ import {
   db,
   deleteReply,
   deleteThesis,
-  env,
   findByUsername,
   getThesis,
   likeThesis,
   listReplies,
   listTheses,
   notFound,
+  relayerAddress,
   report,
   schema,
   unlikeThesis,
-} from "@frontrun/server";
+} from "@firstlight/server";
 import { eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -43,14 +43,15 @@ export async function registerThesisRoutes(app: FastifyInstance) {
     return getThesis(id, viewer?.id ?? null);
   });
 
-  /** The exact text that was hashed on Arc, so anyone can recompute the hash themselves. */
+  /** The exact text that was hashed into the thesis's memo, so anyone can recompute the hash (SHA-256) themselves. */
   app.get("/v1/theses/:id/proof", async (req): Promise<ThesisProof> => {
     const { id } = idParam.parse(req.params);
     const thesis = await db().query.theses.findFirst({ where: eq(schema.theses.id, id) });
     if (!thesis || thesis.deletedAt || thesis.hiddenAt) throw notFound("Thesis");
     return {
-      registry: thesis.anchorChain === "arc" ? (env().THESIS_REGISTRY_ADDRESS ?? null) : THESIS_REGISTRY_BASE,
-      chainId: CHAINS[thesis.anchorChain as ChainKey].chainId!,
+      chain: thesis.anchorChain as ChainKey,
+      method: "spl_memo",
+      relayer: await relayerAddress(),
       payload: thesis.anchorPayload,
       hash: thesis.anchorHash,
       txHash: thesis.anchorTx,

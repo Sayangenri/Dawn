@@ -1,6 +1,6 @@
 "use client";
 
-import { APP_NAME, D, explorerTxUrl, formatPct, formatPrice, formatQty, formatUsd, type TradeView, HOME_CHAIN } from "@frontrun/core";
+import { APP_NAME, D, explorerTxUrl, formatPct, formatPrice, formatQty, formatUsd, type TradeView, HOME_CHAIN } from "@firstlight/core";
 import { useState } from "react";
 import { APP_URL } from "@/lib/api";
 import { Button, ChainLogo, Sheet, TokenIcon } from "./ui";
@@ -26,7 +26,7 @@ async function shareTrade(trade: TradeView, pnl: { usd: number; pct: number | nu
   const canShare = typeof navigator.share === "function";
   if (canShare) {
     const image = await fetch(`/api/og/pnl/${trade.id}`).then((res) => (res.ok ? res.blob() : null)).catch(() => null);
-    const file = image ? new File([image], `frontrun-${trade.token.symbol}.png`, { type: "image/png" }) : null;
+    const file = image ? new File([image], `firstlight-${trade.token.symbol}.png`, { type: "image/png" }) : null;
     const data: ShareData = file && navigator.canShare?.({ files: [file] }) ? { files: [file], text, url } : { text, url };
     await navigator.share(data).catch(() => {});
     return;

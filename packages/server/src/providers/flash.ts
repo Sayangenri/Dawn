@@ -1,9 +1,7 @@
 import {
-  ARC_USDC,
   CHAINS,
   D,
   Decimal,
-  FLASH_ALLOWANCE_ARC,
   GUARDRAILS,
   PERMIT2,
   TWO_STEP_CONNECTORS,
@@ -11,12 +9,13 @@ import {
   resolveSlippage,
   toBaseUnits,
   type ChainKey,
-  type ExecStep, FLASH_ALLOWANCE, HOME_CHAIN, HOME_USDC, HOME_USDC_DECIMALS } from "@frontrun/core";
+  type ExecStep, FLASH_ALLOWANCE, HOME_CHAIN, HOME_USDC, HOME_USDC_DECIMALS, SOLANA_PROGRAMS, WSOL_MINT } from "@firstlight/core";
 import { and, eq, isNull } from "drizzle-orm";
 import { decodeFunctionData, erc20Abi, type Hex } from "viem";
 import { db, schema } from "../db/client";
 import { env } from "../env";
 import { fetchJson, HttpError, RateLimiter } from "../http";
+import { assertNoDirectTransfersFrom, assertProgramsAllowed, associatedTokenAddress, decodeTransaction, mintInfo, type DecodedInstruction } from "../solana";
 import type { AdvanceResult, ExecContext, ProviderQuote, RouteProvider, RouteRequest, StatusInput, StatusUpdate } from "./types";
 import { completedStep, isCrossChain, recipientOn, spentChain } from "./types";
 
@@ -160,13 +159,14 @@ function quoteToProvider(raw: FlashQuoteRaw, req: RouteRequest, latencyMs: numbe
     expectedOut: received,
     feeUsd: raw.fees?.estimatedFeeNotional ?? "0",
     gasUsd: "0",
-    // Real cross-chain fills from Arc to Base have taken about 40 seconds.
+    // Cross-chain fills between Solana and an EVM chain take about 40 seconds.
     etaSeconds: crossChain ? 40 : 3,
     priceImpact: raw.estimatedPriceImpact != null ? Number(raw.estimatedPriceImpact) : null,
     recommendedSlippage: raw.recommendedSlippage != null ? Number(raw.recommendedSlippage) : null,
     crossChain,
     needsSetup: hasEvmSetup || hasSvmSetup,
-    sponsoredSetup: source !== HOME_CHAIN && CHAINS[source].privySponsored,
+    // Solana setup transactions get their SOL from the app's gas vault; EVM ones from Privy, where it sponsors.
+    sponsoredSetup: source === "solana" ? !!env().GAS_TOPUP_SOLANA_PRIVATE_KEY : CHAINS[source].privySponsored,
     latencyMs,
     raw,
   };
@@ -213,7 +213,7 @@ export function isNoBridgeRoute(err: unknown): boolean {
   return err instanceof HttpError && err.status === 404 && /no bridge routes/i.test(err.body);
 }
 
-/** A sell starts on the token's chain and a buy starts on Arc, so the bridge comes second and first respectively. */
+/** A sell starts on the token's chain and a buy starts on Solana, so the bridge comes second and first respectively. */
 export function firstLegRequest(req: RouteRequest, c: Connector): RouteRequest {
   if (req.side === "sell") return { ...req, contra: { chain: req.chain, asset: c.address, decimals: c.decimals } };
   return { ...req, address: c.address, decimals: c.decimals, priceUsd: "1" };
@@ -224,7 +224,7 @@ export function secondLegRequest(req: RouteRequest, c: Connector, connectorQty: 
   return { ...req, usdcIn: connectorQty, notionalUsd: connectorQty, contra: { chain: req.chain, asset: c.address, decimals: c.decimals } };
 }
 
-/** The app's fee goes on the step that touches Arc, which is how every other trade pays it. */
+/** The app's fee goes on the step that touches Solana USDC, which is how every other trade pays it. */
 function legFeeBps(leg: RouteRequest): number {
   return isCrossChain(leg) ? env().FLASH_INTEGRATOR_FEE_BPS : 0;
 }
@@ -360,6 +360,70 @@ async function recoverTopup(ctx: ExecContext, raw: FlashQuoteRaw): Promise<Flash
   return next;
 }
 
+/** What a Flash setup or delegate transaction may call at the top level. */
+const FLASH_SVM_PROGRAMS = [SOLANA_PROGRAMS.computeBudget, SOLANA_PROGRAMS.associatedToken, SOLANA_PROGRAMS.token, SOLANA_PROGRAMS.token2022, SOLANA_PROGRAMS.memo];
+const TOKEN_APPROVE = 4;
+const TOKEN_APPROVE_CHECKED = 13;
+const TOKEN_REVOKE = 5;
+/** Room over the order's own amount in a delegation, for rounding on Flash's side. */
+const DELEGATE_SLACK_BPS = 200n;
+
+function readU64(data: Uint8Array, at: number): bigint {
+  return new DataView(data.buffer, data.byteOffset, data.byteLength).getBigUint64(at, true);
+}
+
+/**
+ * Checks a Solana transaction Flash returned before the user's wallet signs it. The app's signer holds real
+ * power, so a provider's say-so isn't enough: setup may only open token accounts (and wrap the wallet's own
+ * SOL), and a delegation may only let Flash spend the token this order spends, from the wallet's own account,
+ * up to about what the order spends. Anything else is refused.
+ */
+export async function assertFlashSolanaTx(
+  base64: string,
+  owner: string,
+  expected: { kind: "setup" } | { kind: "delegate"; mint: string; maxAmount: bigint | null },
+): Promise<void> {
+  const tx = decodeTransaction(base64);
+  assertProgramsAllowed(tx, FLASH_SVM_PROGRAMS, `Flash ${expected.kind}`);
+  const keyAt = (k: number | undefined) => (k === undefined ? undefined : tx.staticAccounts[k]);
+  const isTokenProgram = (ix: DecodedInstruction) => ix.programId === SOLANA_PROGRAMS.token || ix.programId === SOLANA_PROGRAMS.token2022;
+  const approves = tx.instructions.filter((ix) => isTokenProgram(ix) && (ix.data[0] === TOKEN_APPROVE || ix.data[0] === TOKEN_APPROVE_CHECKED));
+
+  if (expected.kind === "setup" && approves.length) throw new Error("Refusing to sign: Flash's setup tried to delegate tokens.");
+  if (expected.kind === "delegate") {
+    if (!approves.length) throw new Error("Refusing to sign: Flash's delegation doesn't delegate anything.");
+    const sources = new Set(await Promise.all([SOLANA_PROGRAMS.token, SOLANA_PROGRAMS.token2022].map((program) => associatedTokenAddress(owner, expected.mint, program))));
+    for (const ix of approves) {
+      const checked = ix.data[0] === TOKEN_APPROVE_CHECKED;
+      if (ix.data.length < 9) throw new Error("Refusing to sign: Flash's delegation is malformed.");
+      const source = keyAt(ix.accountIndexes[0]);
+      const authority = keyAt(ix.accountIndexes[checked ? 3 : 2]);
+      if (authority !== owner) continue;
+      if (!source || !sources.has(source)) throw new Error("Refusing to sign: Flash's delegation is for a different token than this order spends.");
+      if (checked && keyAt(ix.accountIndexes[1]) !== expected.mint) throw new Error("Refusing to sign: Flash's delegation names a different token.");
+      const amount = readU64(ix.data, 1);
+      if (expected.maxAmount !== null && amount > (expected.maxAmount * (10_000n + DELEGATE_SLACK_BPS)) / 10_000n) {
+        throw new Error("Refusing to sign: Flash's delegation is for more than this order spends.");
+      }
+    }
+  }
+  // Everything else follows the usual rule: nothing leaves the wallet directly. Wrapping SOL into the wallet's own
+  // wrapped-SOL account is the one transfer setup may make.
+  const rest = { ...tx, instructions: tx.instructions.filter((ix) => !approves.includes(ix) && !(isTokenProgram(ix) && ix.data[0] === TOKEN_REVOKE)) };
+  const ownWsol = await associatedTokenAddress(owner, WSOL_MINT, SOLANA_PROGRAMS.token);
+  assertNoDirectTransfersFrom(rest, owner, { allowSystemTransferTo: [ownWsol] });
+}
+
+/** The most an order may spend from the Solana wallet, in base units, or null when the token's decimals can't be read. */
+async function solanaSpend(req: RouteRequest): Promise<{ mint: string; maxAmount: bigint | null }> {
+  if (req.side === "buy") {
+    const mint = req.contra?.asset ?? HOME_USDC;
+    return { mint, maxAmount: toBaseUnits(req.usdcIn!, req.contra?.decimals ?? HOME_USDC_DECIMALS) };
+  }
+  const decimals = req.decimals ?? (await mintInfo(req.address).catch(() => null))?.decimals ?? null;
+  return { mint: req.address, maxAmount: decimals === null ? null : toBaseUnits(req.qtyIn!, decimals) };
+}
+
 async function advanceOrder(ctx: ExecContext): Promise<AdvanceResult> {
   const { request: req } = ctx;
   let raw = ctx.quote.raw as FlashQuoteRaw;
@@ -367,9 +431,11 @@ async function advanceOrder(ctx: ExecContext): Promise<AdvanceResult> {
   const steps: ExecStep[] = [];
 
   if (CHAINS[source].type === "solana") {
+    const owner = recipientOn(req, "solana");
     for (const [i, tx] of (raw.setupTxs ?? []).entries()) {
       const id = `setup-${i}`;
       if (!completedStep(ctx, id)) {
+        await assertFlashSolanaTx(tx, owner, { kind: "setup" });
         // Rent and fees for these come from the funder unless Privy sponsors them.
         steps.push({ id, kind: "svm_tx", chain: "solana", label: "Set up token account", transactionBase64: tx, broadcast: true, sponsor: true });
         return { steps };
@@ -377,7 +443,8 @@ async function advanceOrder(ctx: ExecContext): Promise<AdvanceResult> {
     }
     if ((raw.setupTxs ?? []).length) raw = await recoverTopup(ctx, raw);
     if (raw.svm?.sponsoredDelegateTx && !completedStep(ctx, "delegate")) {
-      steps.push({ id: "delegate", kind: "svm_tx", chain: "solana", label: "Authorize selling", transactionBase64: raw.svm.sponsoredDelegateTx, broadcast: false });
+      await assertFlashSolanaTx(raw.svm.sponsoredDelegateTx, owner, { kind: "delegate", ...(await solanaSpend(req)) });
+      steps.push({ id: "delegate", kind: "svm_tx", chain: "solana", label: "Authorize this trade", transactionBase64: raw.svm.sponsoredDelegateTx, broadcast: false });
     }
     if (!completedStep(ctx, "order")) {
       if (!raw.svm?.orderMessage) throw new Error("The quote came back without an order to sign.");

@@ -1,9 +1,9 @@
-import { formatCardPct, type TradeCardView } from "@frontrun/core";
+import { formatCardPct, type TradeCardView } from "@firstlight/core";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4100";
 
 async function loadCard(id: string): Promise<TradeCardView | null> {
   const res = await fetch(`${API_URL}/v1/trades/${encodeURIComponent(id)}/card`, { next: { revalidate: 300 } });

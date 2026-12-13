@@ -20,7 +20,7 @@ import {
   type UserSummary,
   type WalletView,
   TERMS_VERSION,
-} from "@frontrun/core";
+} from "@firstlight/core";
 import { and, desc, eq, inArray, isNotNull, isNull, sql, or } from "drizzle-orm";
 import { db, schema } from "./db/client";
 import { env } from "./env";
@@ -276,6 +276,7 @@ export async function buildPortfolio(userId: string): Promise<PortfolioView> {
       usdc: balance.usdc,
       spendable: balance.spendable,
       withdrawable: balance.withdrawable,
+      sol: balance.sol,
       mode: isPaperMode() ? "paper" : "live",
     },
     open,

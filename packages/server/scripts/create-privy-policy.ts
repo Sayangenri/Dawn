@@ -28,7 +28,7 @@ async function main() {
     const updated = await client.policies().update(id, { rules: evmRules(), authorization_context });
     console.log(`Updated EVM policy: ${updated.rules.length} rules.`);
   } else {
-    const created = await client.policies().create({ version: "1.0", name: "Front Run app signer (EVM)", chain_type: "ethereum", owner_id, rules: evmRules() });
+    const created = await client.policies().create({ version: "1.0", name: "Firstlight app signer (EVM)", chain_type: "ethereum", owner_id, rules: evmRules() });
     console.log(`PRIVY_POLICY_IDS=${created.id}`);
   }
 
@@ -37,7 +37,7 @@ async function main() {
     const updated = await client.policies().update(id, { rules: solanaRules(), authorization_context });
     console.log(`Updated Solana policy: ${updated.rules.length} rules.`);
   } else {
-    const created = await client.policies().create({ version: "1.0", name: "Front Run app signer (Solana)", chain_type: "solana", owner_id, rules: solanaRules() });
+    const created = await client.policies().create({ version: "1.0", name: "Firstlight app signer (Solana)", chain_type: "solana", owner_id, rules: solanaRules() });
     console.log(`PRIVY_SOLANA_POLICY_IDS=${created.id}`);
   }
 }

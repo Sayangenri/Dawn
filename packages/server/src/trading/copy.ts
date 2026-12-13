@@ -8,7 +8,7 @@ import {
   type CopySettingInput,
   type CopySettingsView,
   type CopySettingView,
-} from "@frontrun/core";
+} from "@firstlight/core";
 import { and, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { AppError, badRequest, conflict } from "../errors";

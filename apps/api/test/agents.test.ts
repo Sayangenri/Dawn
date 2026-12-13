@@ -3,15 +3,14 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 vi.hoisted(() => {
   Object.assign(process.env, {
     NODE_ENV: "test",
-    DATABASE_URL: "postgres://localhost:5432/frontrun_test",
+    DATABASE_URL: "postgres://localhost:5432/firstlight_test",
     REDIS_URL: "redis://localhost:6379/15",
     AUTH_MODE: "dev",
     TRADING_MODE: "paper",
     DEV_JWT_SECRET: "test-secret-test-secret-test-secret",
-    APP_ORIGIN: "http://localhost:3000",
+    APP_ORIGIN: "http://localhost:3100",
     ADMIN_TOKEN: "test-admin",
     FLASH_API_KEY: "",
-    UNISWAP_API_KEY: "",
     COINGECKO_API_KEY: "",
     PRIVY_APP_ID: "",
     PRIVY_APP_SECRET: "",
@@ -20,16 +19,17 @@ vi.hoisted(() => {
     PRIVY_POLICY_IDS: "",
     PRIVY_SOLANA_POLICY_IDS: "",
     GAS_TOPUP_PRIVATE_KEY: "",
-    THESIS_REGISTRY_ADDRESS: "",
     PIMLICO_API_KEY: "",
-    ANCHOR_RELAYER_PRIVATE_KEY: "",
+    ANCHOR_RELAYER_SOLANA_PRIVATE_KEY: "",
+    SOLANA_FEE_PAYER_PRIVATE_KEY: "",
+    GAS_TOPUP_SOLANA_PRIVATE_KEY: "",
     OPENROUTER_API_KEY: "test-gateway-key",
     AGENT_DAILY_BUDGET_USD: "10",
   });
 });
 
-import { AGENT_MAX_PER_USER, ApiClient, ApiError, TERMS_VERSION, FRONTRUN_BUILDER_CODE, tokenKey, type AgentDetailView, type ChainKey, type TokenSnapshot } from "@frontrun/core";
-import { KEYS, builderCodesFor, closeDb, closeRedis, db, isOpenSourceModel, pollActiveTrades, redis, runAgents, runMigrations, schema, toModelViews } from "@frontrun/server";
+import { AGENT_MAX_PER_USER, ApiClient, ApiError, TERMS_VERSION, isSolanaAddress, tokenKey, type AgentDetailView, type ChainKey, type TokenSnapshot } from "@firstlight/core";
+import { KEYS, closeDb, closeRedis, db, isOpenSourceModel, pollActiveTrades, redis, runAgents, runMigrations, schema, toModelViews } from "@firstlight/server";
 import { eq, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "../src/app";
@@ -52,7 +52,6 @@ function call(name: string, args: Record<string, unknown> = {}): FakeReply {
 }
 
 let modelsDown = false;
-const baseCodeRequests: string[] = [];
 let modelsEmpty = false;
 
 function gateway(url: string, init?: RequestInit): Response {
@@ -157,11 +156,6 @@ beforeAll(async () => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
     if (url.startsWith("http://127.0.0.1") || url.startsWith("http://localhost")) return realFetch(input, init);
     if (url.startsWith("https://openrouter.ai/")) return gateway(url, init);
-    if (url.startsWith("https://api.base.dev/")) {
-      const { walletAddress } = JSON.parse(String(init?.body)) as { walletAddress: string };
-      baseCodeRequests.push(walletAddress);
-      return Response.json({ builderCode: `bc_${walletAddress.slice(2, 10).toLowerCase()}`, walletAddress });
-    }
     throw new Error(`blocked network call in test: ${url}`);
   });
   await runMigrations();
@@ -244,13 +238,13 @@ describe("when the gateway is down", () => {
 });
 
 describe("creating an agent", () => {
-  it("gets its own Base Builder Code, carried next to Front Run's", async () => {
+  it("gets wallets of its own, apart from its owner's, with a Solana one where its USDC lives", async () => {
     const client = await login("argyporgy");
     const agent = await newAgent(client, "testbot", "0");
-    expect(baseCodeRequests).toContain(agent.wallet.evm);
-    const codes = await builderCodesFor(agent.user.id);
-    expect(codes).toEqual([FRONTRUN_BUILDER_CODE, `bc_${agent.wallet.evm.slice(2, 10).toLowerCase()}`]);
-    expect(await builderCodesFor((await client.me()).id)).toEqual([FRONTRUN_BUILDER_CODE]);
+    const me = await client.me();
+    expect(agent.wallet.solana).toBeTruthy();
+    expect(isSolanaAddress(agent.wallet.solana!)).toBe(true);
+    expect(agent.wallet.solana).not.toBe(me.wallets.find((w) => w.chainType === "solana")?.address);
   });
 
   it("is open to any account, and every agent is listed publicly, without its strategy", async () => {

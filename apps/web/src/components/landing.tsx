@@ -1,6 +1,6 @@
 "use client";
 
-import { formatPct, type BasketToken, type TrackerPostView } from "@frontrun/core";
+import { formatPct, type BasketToken, type TrackerPostView } from "@firstlight/core";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useCallback, useEffect, useId, useRef, type CSSProperties, type ReactNode } from "react";
@@ -10,8 +10,8 @@ import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import "./landing.css";
 
-/** Colour theme for the landing page: "solana" or "fomo". Colours live in landing.css. */
-const THEME: "solana" | "fomo" = "fomo";
+/** Colour theme for the landing page: "firstlight" (the brand), "solana" or "fomo". Colours live in landing.css. */
+const THEME: "firstlight" | "solana" | "fomo" = "firstlight";
 
 const CARD_LABEL = "num text-[11px] tracking-[0.14em] uppercase";
 const MUTED = "text-(--c-muted)";
@@ -141,7 +141,7 @@ function Header() {
   const { login } = useAuth();
   return (
     <header className="sol-fade-in relative z-20 mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-5 md:px-8" style={delay(100)}>
-      <Link href="/" aria-label="Front Run home" className="shrink-0">
+      <Link href="/" aria-label="Firstlight home" className="shrink-0">
         <Wordmark />
       </Link>
       <nav aria-label="Sections" className="hidden items-center gap-1 rounded-full border border-white/10 bg-white/[0.03] p-1 backdrop-blur-md lg:flex">
@@ -265,7 +265,7 @@ const PHONE_BUTTONS = [
 function HeroPhone() {
   const reveal = useReveal<HTMLDivElement>(80, 600);
   const voices = useVoices();
-  const post = voices?.named.theunipcs ?? voices?.named.frankdegods ?? voices?.recent[0];
+  const post = voices?.named?.theunipcs ?? voices?.named?.frankdegods ?? voices?.recent?.[0];
   return (
     <div ref={reveal} data-reveal className="relative w-[288px] [--rs:0.94] [--ry:110px] sm:w-[300px]">
       <div className="rounded-[36px] bg-gradient-to-b from-white/25 via-white/[0.06] to-white/10 p-px shadow-[0_40px_120px_-20px_rgba(0,0,0,0.9)]">
@@ -350,10 +350,10 @@ function Hero() {
       <div className="relative mx-auto grid max-w-7xl grid-cols-1 items-start gap-10 px-5 pt-6 pb-16 md:px-8 lg:grid-cols-[1fr_auto_1fr] lg:gap-8 lg:pt-4 lg:pb-24">
         <div ref={left} data-reveal className="text-center lg:order-1 lg:pt-[250px]">
           <h1 className="font-display mx-auto max-w-[12ch] text-[42px] leading-[1.04] font-light tracking-[-0.035em] sm:text-[56px] lg:max-w-none lg:text-[32px] xl:text-[46px]">
-            <Words words={[{ text: "frontrun" }, { text: "your" }, { text: "favourite" }, { text: "traders.", brand: true }]} start={900} />
+            <Words words={[{ text: "be" }, { text: "early" }, { text: "to" }, { text: "everything.", brand: true }]} start={900} />
           </h1>
           <p className={`sol-in mx-auto mt-5 max-w-[30ch] text-[15px] ${MUTED}`} style={delay(1350)}>
-            trade everything, from stocks to memes. all in one place.
+            memes, stocks and perps from one USDC balance. every trade settles on solana.
           </p>
           {tokens.length >= 4 && (
             <div className="sol-in mt-6 flex justify-center gap-2" style={delay(1500)}>
@@ -391,10 +391,10 @@ function Hero() {
         <div ref={right} data-reveal className="text-center lg:order-3 lg:pt-[250px]">
           <p className="font-display text-[34px] leading-[1.04] font-light tracking-[-0.035em] sm:text-[48px] lg:text-[32px] xl:text-[46px]">
             <span className="block whitespace-nowrap">
-              <Words words={[{ text: "we" }, { text: "frontrun" }, { text: "for", brand: true }, { text: "you." }]} start={1100} />
+              <Words words={[{ text: "see" }, { text: "it" }, { text: "at" }, { text: "first", brand: true }]} start={1100} />
             </span>
             <span className="block whitespace-nowrap">
-              <Words words={[{ text: "not" }, { text: "against" }, { text: "you." }]} start={1450} />
+              <Words words={[{ text: "light." }, { text: "trade" }, { text: "it." }]} start={1450} />
             </span>
           </p>
           <a href="#inside" className="sol-in mt-6 inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.05] px-4 py-2 text-[13px] backdrop-blur-md transition-colors hover:border-white/25" style={delay(1800)}>
@@ -475,7 +475,7 @@ const PANEL = "rounded-2xl border border-white/[0.07] bg-white/[0.035]";
 
 function AlphaFeedArt() {
   const voices = useVoices();
-  const posts = [voices?.named.frankdegods, voices?.named.iruletrenches, voices?.named.theunipcs, ...(voices?.recent ?? [])].filter((p): p is TrackerPostView => !!p).slice(0, 2);
+  const posts = [voices?.named?.frankdegods, voices?.named?.iruletrenches, voices?.named?.theunipcs, ...(voices?.recent ?? [])].filter((p): p is TrackerPostView => !!p).slice(0, 2);
   return (
     <div className="space-y-2.5">
       {posts.map((post) => (

@@ -14,7 +14,7 @@ import { AGENT_ACTIVITIES, AGENT_ACTIVITY_LABELS, type AgentActivity, AGENT_STRA
   modelShortName,
   type AgentModelView,
   type AgentView,
-} from "@frontrun/core";
+} from "@firstlight/core";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState, type ReactNode } from "react";
 import { api } from "@/lib/api";

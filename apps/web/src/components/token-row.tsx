@@ -1,6 +1,6 @@
 "use client";
 
-import { D, formatCompactUsd, formatPrice, type TokenListItem } from "@frontrun/core";
+import { D, formatCompactUsd, formatPrice, type TokenListItem } from "@firstlight/core";
 import Link from "next/link";
 import { useLivePrice } from "@/lib/socket";
 import { ChainBadge, LiveNumber, Pct, TokenIcon } from "./ui";

@@ -10,7 +10,7 @@ import {
   type PerpPositionView,
   type PerpSide,
   type Timeframe,
-} from "@frontrun/core";
+} from "@firstlight/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CandlestickSeries,
@@ -43,6 +43,7 @@ export function compactUsd(n: number): string {
   return `$${n.toFixed(0)}`;
 }
 
+/** Pacifica trades every market around the clock, so this only shows if a market is ever halted. */
 export function MarketHours({ open }: { open: boolean }) {
   return open ? null : (
     <span className="rounded bg-raised px-1.5 py-0.5 text-[10px] font-medium text-muted">
@@ -54,17 +55,17 @@ export function MarketHours({ open }: { open: boolean }) {
 const TIMEFRAMES: Timeframe[] = ["5m", "15m", "1h", "4h", "1d"];
 
 export function PerpChart({
-  pairIndex,
+  symbol,
   levels,
 }: {
-  pairIndex: number;
+  symbol: string;
   levels: Array<{ price: number; label: string; color: string }>;
 }) {
   const [tf, setTf] = useState<Timeframe>("15m");
   const el = useRef<HTMLDivElement>(null);
   const candles = useQuery({
-    queryKey: ["perp-candles", pairIndex, tf],
-    queryFn: () => api.perpCandles(pairIndex, tf),
+    queryKey: ["perp-candles", symbol, tf],
+    queryFn: () => api.perpCandles(symbol, tf),
     refetchInterval: 30_000,
   });
   const levelKey = levels.map((l) => `${l.label}:${l.price}`).join("|");
@@ -169,10 +170,18 @@ export function OrderPanel({ market }: { market: PerpMarketView }) {
   const [tp, setTp] = useState("");
   const [sl, setSl] = useState("");
   const [done, setDone] = useState<PerpPositionView | null>(null);
+  const live = config.tradingMode === "live";
+  // Live margin sits in the Pacifica account once deposited, so what's there counts too.
+  const account = useQuery({
+    queryKey: ["perp-account"],
+    queryFn: () => api.perpAccount(),
+    enabled: status === "in" && live,
+    refetchInterval: 15_000,
+  });
   const open = useMutation({
     mutationFn: () =>
       api.openPerp({
-        pairIndex: market.pairIndex,
+        symbol: market.symbol,
         side,
         collateralUsd: Number(collateral),
         leverage,
@@ -182,6 +191,7 @@ export function OrderPanel({ market }: { market: PerpMarketView }) {
     onSuccess: (p) => {
       setDone(p);
       void queryClient.invalidateQueries({ queryKey: ["perp-positions"] });
+      void queryClient.invalidateQueries({ queryKey: ["perp-account"] });
       void queryClient.invalidateQueries({ queryKey: ["balance"] });
     },
   });
@@ -206,7 +216,9 @@ export function OrderPanel({ market }: { market: PerpMarketView }) {
   const liq = price
     ? perpLiquidationPrice({ side, leverage, entryPrice: price })
     : null;
-  const spendable = balance.data ? Number(balance.data.spendable) : null;
+  const inPerps = live ? Number(account.data?.availableUsd ?? 0) : 0;
+  const wallet = balance.data ? Number(balance.data.spendable) : null;
+  const spendable = wallet === null ? null : wallet + inPerps;
   const short = spendable !== null && collateralUsd > spendable;
 
   return (
@@ -239,6 +251,12 @@ export function OrderPanel({ market }: { market: PerpMarketView }) {
       {spendable !== null && (
         <p className="mt-1 text-xs text-muted">
           Available: {formatUsd(spendable)}
+          {inPerps > 0 && wallet !== null && (
+            <span className="text-faint">
+              {" "}
+              ({formatUsd(wallet)} wallet, {formatUsd(inPerps)} in perps)
+            </span>
+          )}
         </p>
       )}
       <div className="mt-4 flex items-center justify-between text-xs text-muted">
@@ -297,7 +315,7 @@ export function OrderPanel({ market }: { market: PerpMarketView }) {
           <dd className="num text-down">{liq ? formatPrice(liq) : "-"}</dd>
         </div>
         <div className="flex justify-between">
-          <dt className="text-muted">Veranta fee to open</dt>
+          <dt className="text-muted">Fee to open</dt>
           <dd className="num">{formatUsd(fee)}</dd>
         </div>
       </dl>
@@ -331,14 +349,14 @@ export function OrderPanel({ market }: { market: PerpMarketView }) {
           {done.status === "failed"
             ? done.error
             : done.status === "pending"
-              ? "Sent. Veranta fills it on its next price update."
+              ? "Sent. Pacifica usually fills it within seconds."
               : "Position open."}
         </p>
       )}
       <p className="mt-3 text-[11px] leading-snug text-faint">
-        {config.tradingMode === "live"
-          ? "Trades on Veranta, on Base, from your own wallet. Leverage magnifies losses: the position closes if losses reach most of its collateral."
-          : "Paper trading: no real funds move. Prices are live from Veranta."}
+        {live
+          ? "Trades on Pacifica, on Solana, signed by your own wallet. Margin moves from your wallet into your Pacifica account as needed (at least $10 a deposit) and stays there until you withdraw it. Every position is isolated. Leverage magnifies losses: a position is liquidated when its margin runs down to the maintenance level."
+          : "Paper trading: no real funds move. Prices are live from Pacifica."}
       </p>
     </div>
   );
@@ -464,7 +482,7 @@ export function PerpPositionRow({
           />
           <div className="min-w-0">
             <Link
-              href={`/perps/${p.market.pairIndex}`}
+              href={`/perps/${encodeURIComponent(p.market.symbol)}`}
               className="font-semibold"
             >
               {p.market.symbol}
@@ -522,26 +540,30 @@ export function PerpPositionRow({
         </p>
       )}
       {p.error && <p className="mt-1 text-xs text-down">{p.error}</p>}
-      {p.openTx && (
-        <a
-          className="mt-1 inline-block text-xs text-muted underline"
-          href={`https://basescan.org/tx/${p.closeTx ?? p.openTx}`}
-          target="_blank"
-          rel="noreferrer"
-        >
-          View on Basescan
-        </a>
-      )}
+      <OrderRef value={p.closeTx ?? p.openTx} />
       {actions && live && <PositionActions p={p} />}
     </div>
   );
 }
 
+/** Pacifica orders live off-chain, so they show by id; anything that settled on Solana links to Solscan. */
+function OrderRef({ value }: { value: string | null }) {
+  if (!value) return null;
+  if (value.startsWith("pacifica:"))
+    return <p className="num mt-1 text-xs text-faint">Pacifica order #{value.slice("pacifica:".length)}</p>;
+  if (!/^[1-9A-HJ-NP-Za-km-z]{64,90}$/.test(value)) return null;
+  return (
+    <a className="mt-1 inline-block text-xs text-muted underline" href={`https://solscan.io/tx/${value}`} target="_blank" rel="noreferrer">
+      View on Solscan
+    </a>
+  );
+}
+
 export function PerpPositions({
-  pairIndex,
+  symbol,
   status = "open",
 }: {
-  pairIndex?: number;
+  symbol?: string;
   status?: "open" | "closed";
 }) {
   const { status: auth } = useAuth();
@@ -553,7 +575,7 @@ export function PerpPositions({
   });
   if (auth !== "in") return null;
   const items = (positions.data?.items ?? []).filter(
-    (p) => pairIndex === undefined || p.market.pairIndex === pairIndex,
+    (p) => symbol === undefined || p.market.symbol === symbol,
   );
   if (positions.isLoading)
     return <p className="py-4 text-sm text-muted">Loading positions…</p>;
@@ -568,6 +590,61 @@ export function PerpPositions({
       {items.map((p) => (
         <PerpPositionRow key={p.id} p={p} />
       ))}
+    </div>
+  );
+}
+
+/**
+ * Margin parked in the Pacifica account: what's there, and a way back to the wallet. Pacifica only ever pays a
+ * withdrawal to the account's own wallet, so there's no address to choose.
+ */
+export function PerpAccountCard() {
+  const config = useConfig();
+  const queryClient = useQueryClient();
+  const account = useQuery({
+    queryKey: ["perp-account"],
+    queryFn: () => api.perpAccount(),
+    enabled: config.tradingMode === "live",
+    refetchInterval: 15_000,
+  });
+  const withdraw = useMutation({
+    mutationFn: () => api.withdrawPerpBalance({ max: true }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["perp-account"] });
+      void queryClient.invalidateQueries({ queryKey: ["balance"] });
+    },
+  });
+  const a = account.data;
+  if (config.tradingMode !== "live" || !a) return null;
+  const equity = Number(a.equityUsd);
+  const withdrawable = Number(a.withdrawableUsd);
+  const pending = Number(a.pendingUsd);
+  if (equity <= 0 && pending <= 0) return null;
+  return (
+    <div className="mb-4 rounded-2xl border border-line bg-surface p-3 text-sm">
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <p className="text-xs text-muted">Perps balance on Pacifica</p>
+          <p className="num font-semibold">{formatUsd(equity)}</p>
+          <p className="text-xs text-faint">
+            {formatUsd(a.availableUsd)} free
+            {pending > 0 && <> · {formatUsd(pending)} arriving</>}
+          </p>
+        </div>
+        <Button
+          variant="secondary"
+          className="px-3 py-1.5 text-xs"
+          disabled={withdrawable <= a.withdrawFeeUsd || withdraw.isPending}
+          onClick={() => withdraw.mutate()}
+        >
+          {withdraw.isPending ? "Withdrawing…" : "Move to wallet"}
+        </Button>
+      </div>
+      <p className="mt-2 text-[11px] text-faint">
+        Free margin can go back to your wallet any time; Pacifica charges {formatUsd(a.withdrawFeeUsd)} a withdrawal. Margin in open positions stays until they close.
+      </p>
+      {withdraw.isError && <p className="mt-1 text-xs text-down">{errorMessage(withdraw.error)}</p>}
+      {withdraw.isSuccess && <p className="mt-1 text-xs text-up">Sent to your wallet. It lands within a minute or so.</p>}
     </div>
   );
 }

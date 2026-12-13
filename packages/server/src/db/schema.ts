@@ -205,8 +205,8 @@ export const theses = pgTable("theses", {
   anchorTx: text("anchor_tx"),
   anchoredAt: ts("anchored_at"),
   anchorAttempts: integer("anchor_attempts").notNull().default(0),
-  /** Where the anchor was written. Older theses were anchored on Arc, newer ones on Base. */
-  anchorChain: text("anchor_chain").notNull().default("arc"),
+  /** Where the anchor was written: an SPL Memo on Solana. */
+  anchorChain: text("anchor_chain").notNull().default("solana"),
   /** What the author held when posting. What they've done since is measured against this. */
   qtyAtPost: qty("qty_at_post"),
   heldQty: qty("held_qty"),
@@ -240,7 +240,7 @@ export const thesisPositionEvents = pgTable("thesis_position_events", {
   anchorTx: text("anchor_tx"),
   anchoredAt: ts("anchored_at"),
   anchorAttempts: integer("anchor_attempts").notNull().default(0),
-  anchorChain: text("anchor_chain").notNull().default("arc"),
+  anchorChain: text("anchor_chain").notNull().default("solana"),
   createdAt: ts("created_at").notNull().defaultNow(),
 }, (t) => [
   uniqueIndex("thesis_position_events_trade").on(t.thesisId, t.tradeId),
@@ -266,7 +266,7 @@ export const reputationScores = pgTable("reputation_scores", {
   attestedClosed: integer("attested_closed"),
   attestTx: text("attest_tx"),
   attestedAt: ts("attested_at"),
-  attestChain: text("attest_chain").notNull().default("arc"),
+  attestChain: text("attest_chain").notNull().default("solana"),
   attestAttempts: integer("attest_attempts").notNull().default(0),
 }, (t) => [index("reputation_scores_rank").on(t.score)]);
 
@@ -347,7 +347,7 @@ export const agents = pgTable("agents", {
   lastRunAt: ts("last_run_at"),
   /** Runs that have failed in a row. Enough of these pauses it, so a broken model can't keep billing. */
   failures: integer("failures").notNull().default(0),
-  /** The agent's own Base Builder Code, carried next to Front Run's on everything it sends. */
+  /** Unused on Solana, which has no builder codes for swaps. Kept so the column and old rows stay readable. */
   builderCode: text("builder_code"),
   createdAt: ts("created_at").notNull().defaultNow(),
   updatedAt: ts("updated_at").notNull().defaultNow(),
@@ -440,13 +440,14 @@ export const gasTopups = pgTable("gas_topups", {
 }, (t) => [index("gas_topups_user").on(t.userId)]);
 
 /**
- * A perpetual position on Veranta, live or paper. Live ones mirror what the venue holds for the wallet:
+ * A perpetual position on Pacifica, live or paper. Live ones mirror what the venue holds for the wallet:
  * `venueIndex` is the trade's index there once it opens, so closes and edits can name it.
  */
 export const perpPositions = pgTable("perp_positions", {
   id: uuid("id").primaryKey().defaultRandom(),
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-  pairIndex: integer("pair_index").notNull(),
+  /** Veranta's market index, from before the move to Pacifica. Pacifica markets are named by symbol. */
+  pairIndex: integer("pair_index"),
   symbol: text("symbol").notNull(),
   assetClass: text("asset_class").notNull(),
   side: text("side", { enum: ["long", "short"] }).notNull(),
@@ -458,6 +459,8 @@ export const perpPositions = pgTable("perp_positions", {
   takeProfit: usd("take_profit"),
   stopLoss: usd("stop_loss"),
   venueIndex: integer("venue_index"),
+  /** Size in the base asset, as Pacifica reports it. */
+  baseQty: numeric("base_qty", { precision: 38, scale: 18 }),
   openTx: text("open_tx"),
   closeTx: text("close_tx"),
   closePrice: usd("close_price"),
@@ -476,7 +479,7 @@ export const perpPositions = pgTable("perp_positions", {
 export const lendingActions = pgTable("lending_actions", {
   id: uuid("id").primaryKey().defaultRandom(),
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-  venue: text("venue", { enum: ["aave", "morpho_vault", "morpho_market"] }).notNull(),
+  venue: text("venue", { enum: ["kamino_earn", "jupiter_earn", "kamino_borrow", "aave", "morpho_vault", "morpho_market"] }).notNull(),
   marketId: text("market_id").notNull(),
   marketName: text("market_name").notNull(),
   action: text("action", { enum: ["supply", "withdraw", "supply_collateral", "withdraw_collateral", "borrow", "repay"] }).notNull(),

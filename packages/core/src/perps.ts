@@ -1,6 +1,10 @@
 import { z } from "zod";
 
-/** Perpetuals run on Veranta, on Base: margined in USDC, priced by Pyth, settled on-chain. */
+/**
+ * Perpetuals run on Pacifica, a Solana-native perps exchange: margined in Solana USDC, deposited on-chain into
+ * Pacifica's program, with orders signed by the user's own Solana wallet (ed25519 over the order). Each market is
+ * named by its symbol ("BTC", "NVDA", "XAU"), and an account holds at most one position per market.
+ */
 export type PerpSide = "long" | "short";
 export type PerpAssetClass =
   "crypto" | "equity" | "fx" | "metal" | "commodity" | "index" | "other";
@@ -14,8 +18,7 @@ export type PerpStatus =
   | "failed";
 
 export interface PerpMarketView {
-  pairIndex: number;
-  /** As the venue names it, e.g. "BTC/USD". */
+  /** As the venue names it, e.g. "BTC" or "NVDA". This is the market's id everywhere in the app. */
   symbol: string;
   base: string;
   assetClass: PerpAssetClass;
@@ -23,6 +26,12 @@ export interface PerpMarketView {
   maxLeverage: number;
   /** Smallest position, collateral times leverage, in USD. */
   minPositionUsd: number;
+  /** Order sizes are whole multiples of this, in the base asset. */
+  lotSize: string;
+  /** Prices are whole multiples of this. */
+  tickSize: string;
+  /** The market only allows isolated margin. Every position here is isolated anyway. */
+  isolatedOnly: boolean;
   priceUsd: number | null;
   /** Long and short open interest, and the cap, in USD. */
   openInterest: { longUsd: number; shortUsd: number; maxUsd: number | null };
@@ -31,13 +40,13 @@ export interface PerpMarketView {
   /** Fee on each side of the trade, as a percent of position size. */
   openFeePct: number;
   closeFeePct: number;
-  /** Veranta's funding rate for each side, as it reports it. Positive means that side pays. Null if it gave none. */
+  /** Hourly funding rate for each side. Positive means that side pays. Null if the venue gave none. */
   fundingRate: { long: number; short: number } | null;
 }
 
 export interface PerpPositionView {
   id: string;
-  market: Pick<PerpMarketView, "pairIndex" | "symbol" | "base" | "assetClass">;
+  market: Pick<PerpMarketView, "symbol" | "base" | "assetClass">;
   side: PerpSide;
   status: PerpStatus;
   collateralUsd: string;
@@ -63,11 +72,39 @@ export interface PerpPositionView {
   closedAt: string | null;
 }
 
+/** Pacifica's market symbols: letters and digits, with "k" prefixes like kPEPE. */
+export const perpSymbolSchema = z.string().trim().min(1).max(20).regex(/^[A-Za-z0-9]+$/, "Unknown market.");
+
+/** The user's margin account on Pacifica, separate from their wallet USDC. */
+export interface PerpAccountView {
+  /** Their Solana wallet, which is also their Pacifica account. */
+  account: string | null;
+  /** Account equity, open positions' PnL included. */
+  equityUsd: string;
+  /** USDC sitting in the account, available to open positions with. */
+  availableUsd: string;
+  /** What a withdrawal could take out right now, before Pacifica's fee. */
+  withdrawableUsd: string;
+  /** Deposits still being credited. */
+  pendingUsd: string;
+  withdrawFeeUsd: number;
+  minDepositUsd: number;
+  isPaper: boolean;
+}
+
+export const perpWithdrawSchema = z
+  .object({
+    amountUsd: z.string().regex(/^\d+(\.\d+)?$/).optional(),
+    max: z.boolean().optional(),
+  })
+  .refine((v) => v.max || (v.amountUsd && Number(v.amountUsd) > 0), { message: "Enter an amount." });
+
 export const perpOpenSchema = z.object({
-  pairIndex: z.number().int().min(0),
+  symbol: perpSymbolSchema,
   side: z.enum(["long", "short"]),
   collateralUsd: z.number().positive().max(100_000),
-  leverage: z.number().positive().max(1000),
+  /** Pacifica takes whole-number leverage. */
+  leverage: z.number().int().positive().max(100),
   takeProfit: z.number().positive().optional(),
   stopLoss: z.number().positive().optional(),
 });
@@ -156,8 +193,76 @@ export function perpOrderProblem(
   return null;
 }
 
-/** Veranta's contracts on Base, from its transaction builder. Orders go to the router; USDC is approved to storage. */
-export const VERANTA_BASE = {
-  tradingRouter: "0x44914408af82bC9983bbb330e3578E1105e11d4e",
-  tradingStorage: "0x8a311D7048c35985aa31C131B9A13e03a5f7422d",
+/**
+ * Pacifica on Solana mainnet. The deposit accounts were read off a live deposit transaction on 2026-12-09:
+ * the instruction is Anchor's `deposit` (discriminator sha256("global:deposit")[..8]) with a u64 USDC amount.
+ */
+export const PACIFICA = {
+  api: "https://api.pacifica.fi/api/v1",
+  program: "PCFA5iYgmqK6MqPhWNKg7Yv7auX7VZ4Cx7T1eJyrAMH",
+  centralState: "9Gdmhq4Gv1LnNMp7aiS1HSVd7pNnXNMsbuXALCQRmGjY",
+  vault: "72R843XwZxqWhsJceARQQTTbYtWy6Zw9et2YV4FpRHTa",
+  eventAuthority: "2cPFdP7ADcdQE2rG9BqASYAVosZv3PX5yCyTdYCfGq8V",
+  depositDiscriminator: [242, 35, 198, 137, 82, 225, 242, 182] as const,
+  /** Smallest deposit Pacifica credits, in USD. */
+  minDepositUsd: 10,
+  /** Pacifica charges this on every withdrawal, in USD, and won't withdraw less. */
+  withdrawFeeUsd: 1,
+  /** Taker fee at the base tier, as a fraction. The account's own rate is used when known. */
+  takerFee: 0.0004,
+  /** How long a signed request stays valid, in ms. */
+  expiryWindowMs: 30_000,
 } as const;
+
+/** The request types the app signs for Pacifica. Anything else (binding an agent key, subaccount transfers) is refused. */
+export const PACIFICA_SIGNED_TYPES = [
+  "create_market_order",
+  "create_order",
+  "cancel_order",
+  "set_position_tpsl",
+  "update_leverage",
+  "update_margin_mode",
+  "cancel_stop_order",
+  "add_isolated_margin",
+  "withdraw",
+  "approve_builder_code",
+] as const;
+export type PacificaSignedType = (typeof PACIFICA_SIGNED_TYPES)[number];
+
+const EQUITY = new Set(["NVDA", "TSLA", "GOOGL", "META", "PLTR", "HOOD", "CRCL", "MSTR", "MU", "SPCX", "SKHYNIX", "SAMSUNG", "SNDK", "BP", "URNM"]);
+const INDEX = new Set(["SP500", "QQQ"]);
+const FX = new Set(["USDJPY", "EURUSD"]);
+const METAL = new Set(["XAU", "XAG", "PLATINUM", "COPPER", "PAXG"]);
+const COMMODITY = new Set(["CL", "NATGAS"]);
+
+/** Pacifica doesn't label asset classes, so this sorts its symbols for the filters. Anything unknown is crypto. */
+export function pacificaAssetClass(symbol: string): PerpAssetClass {
+  const s = symbol.toUpperCase();
+  if (EQUITY.has(s)) return "equity";
+  if (INDEX.has(s)) return "index";
+  if (FX.has(s)) return "fx";
+  if (METAL.has(s)) return "metal";
+  if (COMMODITY.has(s)) return "commodity";
+  return "crypto";
+}
+
+/** Rounds a base-asset amount down to the market's lot size, as a plain decimal string. Never rounds up. */
+export function roundToLot(amount: number | string, lotSize: string): string {
+  const lot = Number(lotSize);
+  const value = Number(amount);
+  if (!(lot > 0) || !(value > 0)) return "0";
+  const decimals = (lotSize.split(".")[1] ?? "").replace(/0+$/, "").length;
+  // Work in integer lots to dodge float drift (0.1 + 0.2), then format with the lot's precision.
+  const lots = Math.floor(value / lot + 1e-9);
+  return lots > 0 ? (lots * lot).toFixed(decimals) : "0";
+}
+
+/** Rounds a price to the market's tick size. Toward the trader's protection: down for longs' stops, up for shorts'. */
+export function roundToTick(price: number, tickSize: string, mode: "down" | "up" | "nearest" = "nearest"): string {
+  const tick = Number(tickSize);
+  if (!(tick > 0) || !(price > 0)) return String(price);
+  const decimals = (tickSize.split(".")[1] ?? "").replace(/0+$/, "").length;
+  const ticks = price / tick;
+  const n = mode === "down" ? Math.floor(ticks + 1e-9) : mode === "up" ? Math.ceil(ticks - 1e-9) : Math.round(ticks);
+  return (n * tick).toFixed(decimals);
+}

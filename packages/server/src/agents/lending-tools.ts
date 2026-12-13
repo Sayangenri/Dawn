@@ -1,4 +1,4 @@
-import { D } from "@frontrun/core";
+import { D } from "@firstlight/core";
 import { AppError } from "../errors";
 import { lendingMarket, lendingMarkets } from "../lending/markets";
 import { lendingSummary, performLendingAction } from "../lending/service";
@@ -17,7 +17,7 @@ export const LENDING_TOOLS: ToolSpec[] = [
     function: {
       name: "list_lending_markets",
       description:
-        "Where USDC can earn on Base right now: Aave, curated Morpho vaults, and Morpho markets that lend USDC to people borrowing against tokenized stocks (NVDA, TSLA, AAPL and others). Each has its lending APY, deposits and free liquidity. Stock markets pay more but hold less, and withdrawals wait when most of it is borrowed.",
+        "Where USDC can earn on Solana right now: Kamino's main market, Kamino's xStocks market (it lends to people borrowing against tokenized stocks), and Jupiter Lend. Each has its lending APY, deposits and free liquidity. You can lend into the earn markets only, not the borrow market. Withdrawals wait when most of a market is borrowed.",
       parameters: { type: "object", properties: {} },
     },
   },
@@ -93,7 +93,7 @@ function brief(m: Awaited<ReturnType<typeof lendingMarkets>>[number]) {
   return {
     marketId: m.id,
     name: m.name,
-    venue: m.venue === "aave" ? "Aave" : m.venue === "morpho_vault" ? `Morpho vault (${m.curator})` : `Morpho stock market${m.ours ? " (made by Front Run)" : ""}`,
+    venue: m.venue === "jupiter_earn" ? "Jupiter Lend" : m.venue === "kamino_earn" ? "Kamino" : "Kamino borrow market (not for lending)",
     lendApyPct: m.supplyApy === null ? null : Number(m.supplyApy.toFixed(2)),
     depositsUsd: m.totalSupplyUsd === null ? null : Math.round(m.totalSupplyUsd),
     freeLiquidityUsd: m.liquidityUsd === null ? null : Math.round(m.liquidityUsd),

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { perpLiquidationPrice, perpOrderProblem, perpPnlUsd } from "../src/perps";
+import { pacificaAssetClass, perpLiquidationPrice, perpOpenSchema, perpOrderProblem, perpPnlUsd, roundToLot, roundToTick } from "../src/perps";
 
-const market = { symbol: "BTC/USD", minLeverage: 1, maxLeverage: 50, minPositionUsd: 100, isOpen: true };
+const market = { symbol: "BTC", minLeverage: 1, maxLeverage: 50, minPositionUsd: 100, isOpen: true };
 
 describe("perps", () => {
   it("prices profit and loss by side and leverage", () => {
@@ -27,5 +27,32 @@ describe("perps", () => {
     expect(perpOrderProblem(market, { collateralUsd: 50, leverage: 5, side: "long", takeProfit: 90 }, 100)).toMatch(/Take-profit/);
     expect(perpOrderProblem(market, { collateralUsd: 50, leverage: 5, side: "long", stopLoss: 110 }, 100)).toMatch(/Stop-loss/);
     expect(perpOrderProblem(market, { collateralUsd: 50, leverage: 5, side: "short", takeProfit: 90, stopLoss: 110 }, 100)).toBeNull();
+  });
+
+  it("rounds sizes down to the lot and never up", () => {
+    expect(roundToLot(0.123456, "0.001")).toBe("0.123");
+    expect(roundToLot("0.3", "0.1")).toBe("0.3");
+    expect(roundToLot(0.0009, "0.001")).toBe("0");
+    expect(roundToLot(1234.9, "1")).toBe("1234");
+  });
+
+  it("rounds prices to the tick in the asked direction", () => {
+    expect(roundToTick(100.127, "0.01", "down")).toBe("100.12");
+    expect(roundToTick(100.121, "0.01", "up")).toBe("100.13");
+    expect(roundToTick(48805.6, "1")).toBe("48806");
+  });
+
+  it("sorts Pacifica symbols into asset classes", () => {
+    expect(pacificaAssetClass("NVDA")).toBe("equity");
+    expect(pacificaAssetClass("XAU")).toBe("metal");
+    expect(pacificaAssetClass("EURUSD")).toBe("fx");
+    expect(pacificaAssetClass("SP500")).toBe("index");
+    expect(pacificaAssetClass("kPEPE")).toBe("crypto");
+  });
+
+  it("takes whole-number leverage and a plain symbol only", () => {
+    expect(perpOpenSchema.safeParse({ symbol: "BTC", side: "long", collateralUsd: 20, leverage: 5 }).success).toBe(true);
+    expect(perpOpenSchema.safeParse({ symbol: "BTC", side: "long", collateralUsd: 20, leverage: 2.5 }).success).toBe(false);
+    expect(perpOpenSchema.safeParse({ symbol: "../x", side: "long", collateralUsd: 20, leverage: 5 }).success).toBe(false);
   });
 });
