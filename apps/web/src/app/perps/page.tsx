@@ -111,6 +111,8 @@ export default function PerpsPage() {
                       <AssetIcon
                         base={m.base}
                         assetClass={m.assetClass}
+                        symbol={m.symbol}
+                        imageUrl={m.imageUrl}
                         size={34}
                       />
                       <div className="min-w-0">

@@ -37,7 +37,7 @@ export function StockRow({ s, held }: { s: StockView; held?: { qty: string; valu
       <div className="w-28 whitespace-nowrap text-right">
         <p className="num font-medium">{formatPrice(s.priceUsd)}</p>
         <p className={`num text-xs ${gap !== null && Math.abs(gap) > STOCK_ORACLE_GAP.warn * 100 ? "text-warn" : "text-faint"}`}>
-          {s.sharePriceUsd ? `share ${formatUsd(s.sharePriceUsd)}` : "share -"}
+          {s.sharePriceUsd ? `share ${formatUsd(s.sharePriceUsd)}` : "\u00a0"}
         </p>
       </div>
       <div className="w-16 text-right">
@@ -60,7 +60,7 @@ export function StockNote({ chain, address }: { chain: string; address: string }
         <p className="font-medium">Tokenized {def.name} stock</p>
       </div>
       <p className="mt-1.5 text-xs leading-snug text-muted">
-        {def.symbol} is an xStock: a Solana token backed one-for-one by a real {def.name} share{s && s.multiplier !== 1 ? `, adjusted for dividends and splits (one token is ${s.multiplier.toFixed(4)} shares)` : ""}.
+        {def.symbol} is {def.issuer === "backpack" ? "issued by Backpack Securities" : "an xStock, issued by Backed"}: a Solana token backed one-for-one by a real {def.name} share{s && s.multiplier !== 1 ? `, adjusted for dividends and splits (one token is ${s.multiplier.toFixed(4)} shares)` : ""}.
         {s?.sharePriceUsd ? (
           <>
             {" "}
@@ -68,7 +68,9 @@ export function StockNote({ chain, address }: { chain: string; address: string }
             {gap !== null ? `, and the token trades ${Math.abs(gap) < 0.05 ? "at it" : `${Math.abs(gap).toFixed(2)}% ${gap > 0 ? "above" : "below"} it`}` : ""}.
           </>
         ) : null}{" "}
-        A buy more than {STOCK_ORACLE_GAP.block * 100}% above the share price is refused.
+        {s?.sharePriceUsd
+          ? `While the market is open, a buy more than ${STOCK_ORACLE_GAP.block * 100}% above the share price is refused.`
+          : "There's no share-price feed for it here, so compare the price with the stock's before you buy."}
         {s?.lendable ? (
           <>
             {" "}

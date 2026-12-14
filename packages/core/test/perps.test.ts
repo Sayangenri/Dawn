@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { pacificaAssetClass, perpLiquidationPrice, perpOpenSchema, perpOrderProblem, perpPnlUsd, roundToLot, roundToTick } from "../src/perps";
+import { PERP_ICONS } from "../src/perp-icons";
 
 const market = { symbol: "BTC", minLeverage: 1, maxLeverage: 50, minPositionUsd: 100, isOpen: true };
 
@@ -54,5 +55,17 @@ describe("perps", () => {
     expect(perpOpenSchema.safeParse({ symbol: "BTC", side: "long", collateralUsd: 20, leverage: 5 }).success).toBe(true);
     expect(perpOpenSchema.safeParse({ symbol: "BTC", side: "long", collateralUsd: 20, leverage: 2.5 }).success).toBe(false);
     expect(perpOpenSchema.safeParse({ symbol: "../x", side: "long", collateralUsd: 20, leverage: 5 }).success).toBe(false);
+  });
+});
+
+describe("perp logos", () => {
+  it("has a logo for every market the app has seen, from a host the app trusts", () => {
+    expect(Object.keys(PERP_ICONS).length).toBeGreaterThanOrEqual(80);
+    for (const [symbol, url] of Object.entries(PERP_ICONS)) expect(url, symbol).toMatch(/^(https:\/\/|\/brand\/assets\/)/);
+  });
+
+  it("files pre-IPO and memory-chip markets under stocks", () => {
+    expect(pacificaAssetClass("ANT")).toBe("equity");
+    expect(pacificaAssetClass("DRAM")).toBe("equity");
   });
 });

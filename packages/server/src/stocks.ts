@@ -11,13 +11,14 @@ import {
   type StockToken,
   type StockView,
   type StocksView,
+  type TokenSnapshot,
 } from "@dawn/core";
 import { env } from "./env";
-import { fetchJson } from "./http";
+import { fetchJson, HttpError } from "./http";
 import { logger } from "./logger";
-import { getSnapshot } from "./market/service";
+import { getSnapshots } from "./market/service";
 import { cachedJson } from "./redis";
-import { mintInfo } from "./solana";
+import { mintInfos } from "./solana";
 
 /**
  * Tokenized stocks on Solana are xStocks: Token-2022 mints whose ScaledUiAmount multiplier grows as dividends
@@ -66,20 +67,35 @@ interface PythParsed {
   price: { price: string; expo: number; publish_time: number };
 }
 
+/** Hermes takes a few dozen feeds per request before the URL gets too long. */
+const PYTH_IDS_PER_CALL = 40;
+/** After Pyth refuses (a key whose plan doesn't cover US equities gets a 403), wait this long before asking again. */
+const PYTH_BACKOFF_MS = 10 * 60_000;
+let pythRefusedUntil = 0;
+
 async function pythPrices(): Promise<Record<string, { price: string; at: number }>> {
   const e = env();
-  if (!e.PYTH_API_KEY) return {};
+  if (!e.PYTH_API_KEY || Date.now() < pythRefusedUntil) return {};
   return cachedJson("stocks:pyth-prices", 10, async () => {
-    const params = new URLSearchParams({ parsed: "true" });
-    for (const t of STOCK_TOKENS) if (t.pythFeedId) params.append("ids[]", feedKey(t.pythFeedId));
-    const res = await fetchJson<{ parsed?: PythParsed[] }>(`${e.PYTH_HERMES_URL}/v2/updates/price/latest?${params}`, {
-      headers: { authorization: `Bearer ${e.PYTH_API_KEY}`, "x-api-key": e.PYTH_API_KEY! },
-      timeoutMs: 5_000,
-    });
+    const ids = STOCK_TOKENS.flatMap((t) => (t.pythFeedId ? [feedKey(t.pythFeedId)] : []));
     const out: Record<string, { price: string; at: number }> = {};
-    for (const p of res.parsed ?? []) {
-      const value = D(p.price.price).mul(D(10).pow(p.price.expo));
-      if (value.gt(0)) out[feedKey(p.id)] = { price: value.toFixed(), at: p.price.publish_time * 1000 };
+    for (let i = 0; i < ids.length; i += PYTH_IDS_PER_CALL) {
+      const params = new URLSearchParams({ parsed: "true" });
+      for (const id of ids.slice(i, i + PYTH_IDS_PER_CALL)) params.append("ids[]", id);
+      let res: { parsed?: PythParsed[] };
+      try {
+        res = await fetchJson<{ parsed?: PythParsed[] }>(`${e.PYTH_HERMES_URL}/v2/updates/price/latest?${params}`, {
+          headers: { authorization: `Bearer ${e.PYTH_API_KEY}` },
+          timeoutMs: 5_000,
+        });
+      } catch (err) {
+        if (err instanceof HttpError && (err.status === 401 || err.status === 403)) pythRefusedUntil = Date.now() + PYTH_BACKOFF_MS;
+        throw err;
+      }
+      for (const p of res.parsed ?? []) {
+        const value = D(p.price.price).mul(D(10).pow(p.price.expo));
+        if (value.gt(0)) out[feedKey(p.id)] = { price: value.toFixed(), at: p.price.publish_time * 1000 };
+      }
     }
     return out;
   });
@@ -87,9 +103,9 @@ async function pythPrices(): Promise<Record<string, { price: string; at: number 
 
 async function multipliers(): Promise<Record<string, number>> {
   return cachedJson("stocks:multipliers", 300, async () => {
-    const infos = await Promise.all(STOCK_TOKENS.map((t) => mintInfo(t.address).catch(() => null)));
+    const infos = await mintInfos(STOCK_TOKENS.map((t) => t.address));
     const out: Record<string, number> = {};
-    STOCK_TOKENS.forEach((t, i) => (out[t.ticker] = infos[i]?.multiplier ?? 1));
+    for (const t of STOCK_TOKENS) out[t.ticker] = infos.get(t.address)?.multiplier ?? 1;
     return out;
   });
 }
@@ -171,14 +187,54 @@ export async function marketStatus(): Promise<StockMarketStatus> {
 }
 
 /** Every xStock: share price, on-chain price per share and liquidity, and whether the market is open. */
+/**
+ * Jupiter's USD price per share (it applies the dividend multiplier itself), for stocks whose pools DexScreener
+ * doesn't index. Keyed by mint.
+ */
+async function jupiterPrices(mints: string[]): Promise<Record<string, { usdPrice: number; change24h: number | null }>> {
+  const out: Record<string, { usdPrice: number; change24h: number | null }> = {};
+  if (!mints.length) return out;
+  const key = env().JUPITER_API_KEY;
+  const base = key ? "https://api.jup.ag/price/v3" : "https://lite-api.jup.ag/price/v3";
+  for (let i = 0; i < mints.length; i += 50) {
+    const res = await fetchJson<Record<string, { usdPrice?: number; priceChange24h?: number | null } | null>>(`${base}?ids=${mints.slice(i, i + 50).join(",")}`, {
+      headers: key ? { "x-api-key": key } : {},
+      timeoutMs: 5_000,
+    });
+    for (const [mint, p] of Object.entries(res ?? {})) {
+      if (p?.usdPrice && Number.isFinite(p.usdPrice) && p.usdPrice > 0) out[mint] = { usdPrice: p.usdPrice, change24h: p.priceChange24h ?? null };
+    }
+  }
+  return out;
+}
+
+/** Twelve significant digits is more than any price needs, and keeps the payload small. */
+function trimPrice(value: string): string {
+  return D(value).toSignificantDigits(12).toFixed();
+}
+
+/** The Stocks page's data. Everyone sees the same, so it's built at most every few seconds. */
 export async function stocksView(): Promise<StocksView> {
+  return cachedJson("stocks:view", 5, loadStocksView);
+}
+
+async function loadStocksView(): Promise<StocksView> {
   const [prices, market, snaps] = await Promise.all([
     sharePrices().catch(() => ({}) as Record<string, SharePrice>),
     marketStatus(),
-    Promise.all(STOCK_TOKENS.map((t) => getSnapshot(HOME_CHAIN, t.address, { allowStale: true }).catch(() => null))),
+    getSnapshots(
+      HOME_CHAIN,
+      STOCK_TOKENS.map((t) => t.address),
+    ).catch(() => new Map<string, TokenSnapshot>()),
   ]);
-  const stocks: StockView[] = STOCK_TOKENS.map((t: StockToken, i) => {
-    const snap = snaps[i];
+  const unpriced = STOCK_TOKENS.filter((t) => !snaps.get(t.address)?.priceUsd).map((t) => t.address);
+  const jupiter = await jupiterPrices(unpriced).catch((err) => {
+    logger.warn({ err: err instanceof Error ? err.message : err }, "Jupiter stock prices failed");
+    return {} as Awaited<ReturnType<typeof jupiterPrices>>;
+  });
+  const stocks: StockView[] = STOCK_TOKENS.map((t: StockToken) => {
+    const snap = snaps.get(t.address);
+    const jup = jupiter[t.address];
     const share = prices[t.ticker];
     const multiplier = share?.multiplier ?? 1;
     return {
@@ -187,17 +243,18 @@ export async function stocksView(): Promise<StocksView> {
       name: t.name,
       address: t.address,
       decimals: t.decimals,
-      imageUrl: snap?.imageUrl ?? null,
+      imageUrl: t.imageUrl || snap?.imageUrl || null,
       sharePriceUsd: share?.priceUsd ?? null,
       sharePriceUpdatedAt: share?.updatedAt ?? null,
       sharePriceSource: share?.source ?? null,
-      // DexScreener prices the raw unit; one share is worth `multiplier` fewer of them.
-      priceUsd: snap?.priceUsd ? sharePriceFromRawPrice(snap.priceUsd, multiplier) : null,
-      priceChange24hPct: snap?.priceChangePct?.h24 ?? null,
+      // DexScreener prices the raw unit; one share is worth `multiplier` fewer of them. Jupiter prices the share.
+      priceUsd: snap?.priceUsd ? trimPrice(sharePriceFromRawPrice(snap.priceUsd, multiplier)) : jup ? trimPrice(String(jup.usdPrice)) : null,
+      priceChange24hPct: snap?.priceChangePct?.h24 ?? jup?.change24h ?? null,
       liquidityUsd: snap?.liquidityUsd ?? null,
       volume24hUsd: snap?.volumeUsd?.h24 ?? null,
       multiplier,
       lendable: !!t.kaminoReserve,
+      issuer: t.issuer,
     };
   });
   // Deepest pools first: that's where a buy gets the best price.

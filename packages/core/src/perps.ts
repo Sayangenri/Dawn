@@ -33,6 +33,8 @@ export interface PerpMarketView {
   /** The market only allows isolated margin. Every position here is isolated anyway. */
   isolatedOnly: boolean;
   priceUsd: number | null;
+  /** The asset's logo: the stock's token image, the coin's, a metal or commodity icon the app ships, or a flag. */
+  imageUrl: string | null;
   /** Long and short open interest, and the cap, in USD. */
   openInterest: { longUsd: number; shortUsd: number; maxUsd: number | null };
   /** Stocks and FX follow their market's hours. Closed means no new trades until it reopens. */
@@ -229,7 +231,7 @@ export const PACIFICA_SIGNED_TYPES = [
 ] as const;
 export type PacificaSignedType = (typeof PACIFICA_SIGNED_TYPES)[number];
 
-const EQUITY = new Set(["NVDA", "TSLA", "GOOGL", "META", "PLTR", "HOOD", "CRCL", "MSTR", "MU", "SPCX", "SKHYNIX", "SAMSUNG", "SNDK", "BP", "URNM"]);
+const EQUITY = new Set(["NVDA", "TSLA", "GOOGL", "META", "PLTR", "HOOD", "CRCL", "MSTR", "MU", "SPCX", "ANT", "SKHYNIX", "SAMSUNG", "SNDK", "BP", "URNM", "DRAM"]);
 const INDEX = new Set(["SP500", "QQQ"]);
 const FX = new Set(["USDJPY", "EURUSD"]);
 const METAL = new Set(["XAU", "XAG", "PLATINUM", "COPPER", "PAXG"]);

@@ -1,4 +1,4 @@
-import { PACIFICA, pacificaAssetClass, type PerpAssetClass, type PerpMarketView } from "@dawn/core";
+import { PACIFICA, PERP_ICONS, pacificaAssetClass, type PerpAssetClass, type PerpMarketView } from "@dawn/core";
 import { env } from "../env";
 import { logger } from "../logger";
 import { cachedJson, redis } from "../redis";
@@ -12,9 +12,8 @@ import { pacificaCandles, pacificaInfo, pacificaPrices, type PacificaPrice } fro
 const PRICES_KEY = "perps:prices";
 const PRICE_TTL_SECONDS = 60;
 
-/** Tokenized-stock season, so stocks lead, then the crypto, metals and FX people expect. */
+/** Tokenized-stock season, so the best-known stocks lead and every other market follows by open interest. */
 const FEATURED_EQUITIES = ["NVDA", "TSLA", "GOOGL", "META", "MSTR", "HOOD", "PLTR", "CRCL", "SP500", "QQQ"];
-const FEATURED_CRYPTO = 12;
 
 type CatalogMarket = Omit<PerpMarketView, "priceUsd" | "openInterest" | "fundingRate">;
 
@@ -32,6 +31,7 @@ async function loadCatalog(): Promise<CatalogMarket[]> {
       symbol: m.symbol,
       base: m.base_asset ?? m.symbol,
       assetClass: pacificaAssetClass(m.symbol),
+      imageUrl: PERP_ICONS[m.symbol] ?? null,
       minLeverage: 1,
       maxLeverage: m.max_leverage,
       minPositionUsd: Number(m.min_order_size) || 10,
@@ -46,7 +46,7 @@ async function loadCatalog(): Promise<CatalogMarket[]> {
 }
 
 async function catalog(): Promise<CatalogMarket[]> {
-  return cachedJson("perps:catalog:v2", 300, loadCatalog);
+  return cachedJson("perps:catalog:v3", 300, loadCatalog);
 }
 
 async function loadPrices(): Promise<Record<string, PacificaPrice>> {
@@ -96,24 +96,22 @@ export async function perpMarket(symbol: string): Promise<PerpMarketView | null>
   return toView(m, (await prices())[m.symbol]);
 }
 
-function featured(markets: CatalogMarket[], px: Record<string, PacificaPrice>): CatalogMarket[] {
-  const oi = (m: CatalogMarket) => Number(px[m.symbol]?.open_interest ?? 0);
-  const equities = FEATURED_EQUITIES.map((s) => markets.find((m) => m.symbol === s)).filter((m): m is CatalogMarket => !!m);
-  const crypto = markets.filter((m) => m.assetClass === "crypto").sort((a, b) => oi(b) - oi(a)).slice(0, FEATURED_CRYPTO);
-  const others = markets.filter((m) => !["crypto", "equity", "index"].includes(m.assetClass));
-  const seen = new Set<string>();
-  return [...equities, ...crypto, ...others].filter((m) => (seen.has(m.symbol) ? false : (seen.add(m.symbol), true)));
+/** Every market, the featured stocks first and the rest by open interest, so the busiest are near the top. */
+function ordered(markets: CatalogMarket[], px: Record<string, PacificaPrice>): CatalogMarket[] {
+  const oi = (m: CatalogMarket) => Number(px[m.symbol]?.open_interest ?? 0) || 0;
+  const rank = (m: CatalogMarket) => {
+    const i = FEATURED_EQUITIES.indexOf(m.symbol);
+    return i === -1 ? FEATURED_EQUITIES.length : i;
+  };
+  return [...markets].sort((a, b) => rank(a) - rank(b) || oi(b) - oi(a) || a.symbol.localeCompare(b.symbol));
 }
 
-/** The markets shown first: stocks, then crypto, metals, FX and commodities. Others come from search or a filter. */
+/** Every Pacifica perp, narrowed by asset class or a search when asked. */
 export async function perpMarkets(opts: { assetClass?: PerpAssetClass; query?: string } = {}): Promise<PerpMarketView[]> {
   const [markets, px] = await Promise.all([catalog(), prices()]);
   const q = opts.query?.trim().toLowerCase();
-  let chosen = q
-    ? markets.filter((m) => m.symbol.toLowerCase().includes(q) || m.base.toLowerCase().includes(q)).slice(0, 40)
-    : opts.assetClass
-      ? markets
-      : featured(markets, px);
+  let chosen = ordered(markets, px);
+  if (q) chosen = chosen.filter((m) => m.symbol.toLowerCase().includes(q) || m.base.toLowerCase().includes(q));
   if (opts.assetClass) chosen = chosen.filter((m) => m.assetClass === opts.assetClass);
   return chosen.map((m) => toView(m, px[m.symbol]));
 }

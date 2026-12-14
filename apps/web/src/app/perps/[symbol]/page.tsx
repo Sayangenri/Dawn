@@ -12,6 +12,7 @@ import {
   PerpPositions,
   compactUsd,
 } from "@/components/perps";
+import { AssetIcon } from "@/components/asset-icon";
 import { EmptyState, Skeleton, Stat } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -73,7 +74,8 @@ export default function PerpMarketPage() {
       <Link href="/perps" className="text-sm text-muted">
         ← Perps
       </Link>
-      <div className="mt-2 flex flex-wrap items-baseline gap-3">
+      <div className="mt-2 flex flex-wrap items-center gap-3">
+        <AssetIcon base={m.base} assetClass={m.assetClass} symbol={m.symbol} imageUrl={m.imageUrl} size={36} />
         <h1 className="text-2xl font-semibold">{m.symbol}</h1>
         <span className="num text-xl">
           {m.priceUsd ? formatPrice(m.priceUsd) : "-"}

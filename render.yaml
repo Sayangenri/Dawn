@@ -14,7 +14,7 @@ envVarGroups:
         value: live
       # Every browser origin allowed to call the API (CORS and the websocket), comma-separated.
       - key: APP_ORIGIN
-        value: https://dawn-markets.netlify.app
+        value: https://trydawn.xyz,https://www.trydawn.xyz,https://dawn-markets.netlify.app
 
 services:
   - type: web

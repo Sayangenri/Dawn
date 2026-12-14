@@ -20,7 +20,7 @@ Restart the API and workers after changing `.env`. A file watcher isn't enough, 
 | CoinGecko Demo key | coingecko.com/en/api/pricing | `COINGECKO_API_KEY` | About 5 data calls a minute, so charts and lists lag. |
 | Jupiter key | portal.jup.ag | `JUPITER_API_KEY` | Solana swaps use the keyless lite host, which is heavily rate limited. |
 | Flash key | app.definitive.fi > More > Flash | `FLASH_API_KEY` | Trades on other chains fall back to LI.FI only. |
-| Pyth key | pyth.network | `PYTH_API_KEY` | xStocks share prices come from Pacifica's oracle. That covers the tickers Pacifica lists as perps. |
+| Pyth key | pyth.network | `PYTH_API_KEY` | Share prices come from Pacifica's oracle, which covers only the stocks Pacifica lists as perps. The key's plan must include US equity feeds: Hermes answers 403 "Not entitled" otherwise, and the server then waits 10 minutes before asking again. |
 
 **Stage 2: real Google login.** Fills stay simulated, but real wallets are created for whoever signs in.
 
@@ -118,6 +118,7 @@ Nothing below has run with real funds. Signing, policies and transaction inspect
 - **Flash approvals.** A Flash sell from Solana delegates the token to Flash's program. The server checks the mint, the source account and that the amount is at most 2% above the trade. It can't pin the delegate address, because Flash doesn't publish one, and Privy can't restrict it either. "Revoke approvals" clears Solana delegates.
 - **Pacifica.** Margin sits in the user's Pacifica account between trades, so it shows on Perps rather than in the wallet balance. Deposits are at least $10. Withdrawals cost Pacifica's fee and always go back to the same wallet. Realized PnL on a position doesn't include funding. Open interest is shown as Pacifica's total, split evenly between longs and shorts, because Pacifica doesn't split it.
 - **Kamino.** A Max withdrawal can leave a few cents of dust, from rounding in the reserve's exchange rate. Borrowing and collateral withdrawals stop at a health factor of 1.25, not Kamino's 1.0, because shares can gap when the stock market opens.
+- **Tokenized stocks.** The list is xStocks and Backpack Securities tokens with at least $10k in their pools, one per ticker (the xStock when there are two, since Kamino only lends against xStocks). `pnpm stocks:refresh` rebuilds it from Jupiter's verified tokens, Pyth and Pacifica; `pnpm perps:icons` does the same for perp logos when Pacifica lists new markets. Review the diff before shipping either. A stock with no share-price feed trades without the gap check, so only Jupiter's slippage and the price-impact guard protect it.
 - **xStocks.** The issuer can pause or freeze the token. Outside market hours, the share price doesn't move but the token does, so the 3% buy check only runs while the market is open.
 - **Slippage.** One-tap orders allow 5% on Solana and 20% on cross-chain, set in `GUARDRAILS` in `packages/core/src/routing.ts`. A wide limit can cost more: a $100 cross-chain buy could fill up to $20 under its quote.
 - **Two-step trades.** Flash can't bridge Robinhood Chain's stock tokens directly, so those run as two Flash orders through USDG. That costs more and takes longer.
@@ -134,19 +135,19 @@ Nothing below has run with real funds. Signing, policies and transaction inspect
 
 ## 8. Hosting
 
-The website is on Netlify; everything else is on Render, in Singapore. Every name is `dawn-markets-*`, so this build never touches the Base build's services.
+The website is on Netlify at https://trydawn.xyz; everything else is on Render, in Singapore. Every name is `dawn-markets-*`, so this build never touches the Base build's services.
 
 | Piece | Where | Notes |
 |---|---|---|
-| `apps/web` | Netlify site `dawn-markets` (https://dawn-markets.netlify.app) | Config in `apps/web/netlify.toml`. `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_APP_URL` are set on the site and fixed at build time, so changing one needs a rebuild. |
+| `apps/web` | Netlify site `dawn-markets` (https://trydawn.xyz, also https://dawn-markets.netlify.app) | Config in `apps/web/netlify.toml`. `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_APP_URL` are set on the site and fixed at build time, so changing one needs a rebuild. |
 | `apps/api` | Render `dawn-markets-api` (https://dawn-markets-api.onrender.com) | Serves websockets, so it stays always on. |
 | `apps/workers` | Render `dawn-markets-workers` | Jobs take a Redis lease, so copies sharing one Redis don't double up. |
 | Redis | Render `dawn-markets-redis` (starter) | Every key starts with `dawn:`. Render allows one free Redis per account, and the Base build uses it. |
-| Postgres | Render `dawn-markets-db` | Free plan: it expires 30 days after creation unless upgraded. The API and workers migrate on boot. |
+| Postgres | Render `dawn-markets-db` | Holds `dawn_live` (in use) and `dawn_paper` (the old staging data). Free plan: it expires 30 days after creation unless upgraded. The API and workers migrate on boot. |
 
-The API and workers both read the `dawn-markets-server` env group on Render. It holds the server's keys, plus `DATABASE_URL`, `REDIS_URL` and `APP_ORIGIN=https://dawn-markets.netlify.app`. Leave `DEV_JWT_SECRET`, `API_PORT` and `NEXT_PUBLIC_*` out of it.
+The API and workers both read the `dawn-markets-server` env group on Render. It holds the server's keys, plus `DATABASE_URL`, `REDIS_URL` and `APP_ORIGIN` (trydawn.xyz, www.trydawn.xyz and the Netlify address). Leave `DEV_JWT_SECRET`, `API_PORT` and `NEXT_PUBLIC_*` out of it.
 
-Staging runs with real Privy login and simulated fills: `NODE_ENV=development`, `AUTH_MODE=privy`, `TRADING_MODE=paper` and the `dawn_paper` database. Going live is section 4: `NODE_ENV=production`, `TRADING_MODE=live` and a fresh `dawn_live` database.
+It runs live: `NODE_ENV=production`, `AUTH_MODE=privy`, `TRADING_MODE=live` and the `dawn_live` database. To go back to simulated fills for testing, set `NODE_ENV=development`, `TRADING_MODE=paper` and point `DATABASE_URL` at `dawn_paper`, so paper data never mixes with real.
 
 To deploy the website after a change, from a clean checkout (no `.env` in it):
 
@@ -155,6 +156,8 @@ netlify link --id <site id> --filter @dawn/web
 netlify deploy --build --prod --filter @dawn/web
 ```
 
-Render redeploys the API and workers on each push to `main`. Add the site's address to the allowed domains in the Privy dashboard.
+Render redeploys the API and workers on each push to `main`. Add every site address (trydawn.xyz, www.trydawn.xyz) to the allowed domains in the Privy dashboard.
+
+The domain is registered at Hostinger: `trydawn.xyz` has an `A` record for Netlify's load balancer (`75.2.60.5`), and `www` is a `CNAME` for `dawn-markets.netlify.app`, which redirects to the bare domain.
 
 Run only one set of workers per database.

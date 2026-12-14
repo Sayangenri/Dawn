@@ -12,6 +12,8 @@
     "typecheck": "tsc -p tsconfig.json",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx src/db/migrate-cli.ts",
+    "stocks:refresh": "tsx scripts/refresh-stocks.ts",
+    "perps:icons": "tsx scripts/refresh-perp-icons.ts",
     "privy:policy": "tsx scripts/create-privy-policy.ts",
     "agents:policies": "tsx scripts/update-agent-policies.ts",
     "keys:check": "tsx scripts/check-keys.ts"

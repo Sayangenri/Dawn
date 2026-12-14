@@ -17,7 +17,8 @@ import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { flashAsset, flashSearch, type FlashSearchHit } from "../providers/flash";
 import { KEYS, redis } from "../redis";
-import { fetchBoosts, fetchTokens, searchPairs } from "./dexscreener";
+import { logger } from "../logger";
+import { DEX_BATCH_SIZE, fetchBoosts, fetchTokens, searchPairs } from "./dexscreener";
 import { llamaPrices } from "./defillama";
 import { liveCandles, mergeCandles } from "./live-candles";
 import {
@@ -50,8 +51,9 @@ export async function activeTokenKeys(limit: number): Promise<string[]> {
   await r.zremrangebyscore(KEYS.activeTokens, 0, cutoff);
   const watched = await r.zrevrange(KEYS.activeTokens, 0, limit - 1);
   // The stock tokens are always followed, so their charts keep a live edge even before anyone opens them.
+  // Watched tokens go first: the feed works through the list in order, so someone's open chart never waits on them.
   const stocks = STOCK_TOKENS.map((t) => tokenKey(HOME_CHAIN, normalizeAddress(HOME_CHAIN, t.address)));
-  return [...new Set([...stocks, ...watched])];
+  return [...new Set([...watched, ...stocks])];
 }
 
 export async function writeSnapshot(snap: TokenSnapshot) {
@@ -99,6 +101,37 @@ export async function getSnapshot(chain: ChainKey, address: string, opts: { allo
     await rememberToken(snap);
   }
   return snap;
+}
+
+/**
+ * Snapshots for many tokens on one chain: one redis read for all, then the misses fetched 30 to a call. A token
+ * that can't be fetched falls back to its stale copy, or is left out.
+ */
+export async function getSnapshots(chain: ChainKey, addresses: string[]): Promise<Map<string, TokenSnapshot>> {
+  const out = new Map<string, TokenSnapshot>();
+  if (!addresses.length) return out;
+  const keys = addresses.map((a) => tokenKey(chain, a));
+  const hits = await redis().mget(keys.map(KEYS.snapshot));
+  const misses: string[] = [];
+  hits.forEach((hit, i) => (hit ? out.set(addresses[i]!, JSON.parse(hit) as TokenSnapshot) : misses.push(addresses[i]!)));
+  for (let i = 0; i < misses.length; i += DEX_BATCH_SIZE) {
+    const chunk = misses.slice(i, i + DEX_BATCH_SIZE);
+    let fresh = new Map<string, TokenSnapshot>();
+    try {
+      fresh = await fetchTokens(chain, chunk);
+    } catch (err) {
+      logger.debug({ err: err instanceof Error ? err.message : err }, "snapshot batch failed; serving stale copies");
+    }
+    const stale = await redis().mget(chunk.map((a) => KEYS.snapshotStale(tokenKey(chain, a))));
+    for (const [j, address] of chunk.entries()) {
+      const snap = fresh.get(normalizeAddress(chain, address));
+      if (snap) {
+        await writeSnapshot(snap);
+        out.set(address, snap);
+      } else if (stale[j]) out.set(address, JSON.parse(stale[j]!) as TokenSnapshot);
+    }
+  }
+  return out;
 }
 
 /** Latest known prices, for pricing portfolios and feeds without calling a provider per row. */

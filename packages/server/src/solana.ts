@@ -499,23 +499,50 @@ export async function mintInfo(mint: string): Promise<MintInfo | null> {
   return info;
 }
 
-async function loadMintInfo(mint: string): Promise<MintInfo | null> {
-  if (mint === WSOL_MINT) return { decimals: 9, program: SOLANA_PROGRAMS.token, multiplier: 1, hasPermanentDelegate: false, pausable: false };
-  const res = await solanaRpc<{ value: { owner: string; data: { parsed?: { type: string; info: { decimals: number; extensions?: Array<{ extension: string; state?: Record<string, unknown> }> } } } } | null }>(
-    "getAccountInfo",
-    [mint, { encoding: "jsonParsed", commitment: "confirmed" }],
-  );
-  const parsed = res.value?.data.parsed;
-  if (!res.value || !parsed || parsed.type !== "mint") return null;
+type ParsedMintAccount = { owner: string; data: { parsed?: { type: string; info: { decimals: number; extensions?: Array<{ extension: string; state?: Record<string, unknown> }> } } } } | null;
+
+const WSOL_INFO: MintInfo = { decimals: 9, program: SOLANA_PROGRAMS.token, multiplier: 1, hasPermanentDelegate: false, pausable: false };
+
+function toMintInfo(account: ParsedMintAccount): MintInfo | null {
+  const parsed = account?.data.parsed;
+  if (!account || !parsed || parsed.type !== "mint") return null;
   const ext = (name: string) => parsed.info.extensions?.find((e) => e.extension === name)?.state;
   const scaled = ext("scaledUiAmountConfig");
   return {
     decimals: parsed.info.decimals,
-    program: res.value.owner,
+    program: account.owner,
     multiplier: scaled ? effectiveMultiplier(scaled as { multiplier: string; newMultiplier?: string; newMultiplierEffectiveTimestamp?: number }) : 1,
     hasPermanentDelegate: !!ext("permanentDelegate"),
     pausable: !!ext("pausableConfig"),
   };
+}
+
+async function loadMintInfo(mint: string): Promise<MintInfo | null> {
+  if (mint === WSOL_MINT) return WSOL_INFO;
+  const res = await solanaRpc<{ value: ParsedMintAccount }>("getAccountInfo", [mint, { encoding: "jsonParsed", commitment: "confirmed" }]);
+  return toMintInfo(res.value);
+}
+
+/** Many mints at once: one RPC call per hundred instead of one each. Shares mintInfo's cache. */
+export async function mintInfos(mints: string[]): Promise<Map<string, MintInfo | null>> {
+  const out = new Map<string, MintInfo | null>();
+  const missing: string[] = [];
+  for (const mint of new Set(mints)) {
+    const hit = mintCache.get(mint);
+    if (mint === WSOL_MINT) out.set(mint, WSOL_INFO);
+    else if (hit && Date.now() - hit.at < MINT_CACHE_MS) out.set(mint, hit.info);
+    else missing.push(mint);
+  }
+  for (let i = 0; i < missing.length; i += 100) {
+    const chunk = missing.slice(i, i + 100);
+    const res = await solanaRpc<{ value: ParsedMintAccount[] }>("getMultipleAccounts", [chunk, { encoding: "jsonParsed", commitment: "confirmed" }]);
+    chunk.forEach((mint, j) => {
+      const info = toMintInfo(res.value[j] ?? null);
+      if (info) mintCache.set(mint, { at: Date.now(), info });
+      out.set(mint, info);
+    });
+  }
+  return out;
 }
 
 export interface TransactionDetail {

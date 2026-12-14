@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { effectiveMultiplier, evaluateGuardrails, sharePriceFromRawPrice, stockMarketStatus, stockPriceGap, stockToken } from "../src";
+import { STOCK_TOKENS, effectiveMultiplier, evaluateGuardrails, sharePriceFromRawPrice, stockMarketStatus, stockPriceGap, stockToken } from "../src";
 
 describe("stock market hours", () => {
   it("is open 9:30 to 16:00 New York time on weekdays", () => {
@@ -92,5 +92,33 @@ describe("share price check", () => {
   it("passes a buy at the share price with nothing to say", () => {
     const r = evaluateGuardrails({ ...base, stock: { sharePriceUsd: "155.73", tradePriceUsd: "155.65", marketOpen: true } });
     expect([...r.blocked, ...r.confirm, ...r.warnings]).toHaveLength(0);
+  });
+});
+
+describe("stock list", () => {
+  it("lists each ticker and mint once, every one with a logo and sane decimals", () => {
+    const tickers = new Set(STOCK_TOKENS.map((t) => t.ticker));
+    const mints = new Set(STOCK_TOKENS.map((t) => t.address));
+    expect(tickers.size).toBe(STOCK_TOKENS.length);
+    expect(mints.size).toBe(STOCK_TOKENS.length);
+    for (const t of STOCK_TOKENS) {
+      expect(t.imageUrl, t.ticker).toMatch(/^https:\/\//);
+      expect(t.address, t.ticker).toMatch(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/);
+      expect([6, 8], t.ticker).toContain(t.decimals);
+      // Only xStocks can be posted on Kamino, and only stocks with a share price can use Pacifica's oracle for it.
+      if (t.kaminoReserve) expect(t.issuer, t.ticker).toBe("xstocks");
+      if (t.pacificaSymbol) expect(t.pythFeedId, t.ticker).not.toBeNull();
+    }
+  });
+
+  it("keeps the stocks Kamino lends against", () => {
+    for (const ticker of ["NVDA", "TSLA", "AAPL", "GOOGL", "META", "MSTR", "HOOD", "CRCL", "SPY", "QQQ"]) {
+      expect(stockToken(ticker)?.kaminoReserve, ticker).toBeTruthy();
+    }
+  });
+
+  it("finds Backpack stocks by ticker and class shares with their dot", () => {
+    expect(stockToken("amd")?.issuer).toBe("backpack");
+    expect(stockToken("BRK.B")?.symbol).toBe("BRK.Bx");
   });
 });

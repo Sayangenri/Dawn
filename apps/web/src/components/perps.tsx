@@ -478,6 +478,7 @@ export function PerpPositionRow({
           <AssetIcon
             base={p.market.base}
             assetClass={p.market.assetClass}
+            symbol={p.market.symbol}
             size={30}
           />
           <div className="min-w-0">
