@@ -376,12 +376,13 @@ function readU64(data: Uint8Array, at: number): bigint {
  * Checks a Solana transaction Flash returned before the user's wallet signs it. The app's signer holds real
  * power, so a provider's say-so isn't enough: setup may only open token accounts (and wrap the wallet's own
  * SOL), and a delegation may only let Flash spend the token this order spends, from the wallet's own account,
- * up to about what the order spends. Anything else is refused.
+ * up to about what the order spends. Flash sometimes folds that delegation into setup; it's held to the same
+ * test there. Anything else is refused.
  */
 export async function assertFlashSolanaTx(
   base64: string,
   owner: string,
-  expected: { kind: "setup" } | { kind: "delegate"; mint: string; maxAmount: bigint | null },
+  expected: { kind: "setup" | "delegate"; mint: string; maxAmount: bigint | null },
 ): Promise<void> {
   const tx = decodeTransaction(base64);
   assertProgramsAllowed(tx, FLASH_SVM_PROGRAMS, `Flash ${expected.kind}`);
@@ -389,9 +390,8 @@ export async function assertFlashSolanaTx(
   const isTokenProgram = (ix: DecodedInstruction) => ix.programId === SOLANA_PROGRAMS.token || ix.programId === SOLANA_PROGRAMS.token2022;
   const approves = tx.instructions.filter((ix) => isTokenProgram(ix) && (ix.data[0] === TOKEN_APPROVE || ix.data[0] === TOKEN_APPROVE_CHECKED));
 
-  if (expected.kind === "setup" && approves.length) throw new Error("Refusing to sign: Flash's setup tried to delegate tokens.");
-  if (expected.kind === "delegate") {
-    if (!approves.length) throw new Error("Refusing to sign: Flash's delegation doesn't delegate anything.");
+  if (expected.kind === "delegate" && !approves.length) throw new Error("Refusing to sign: Flash's delegation doesn't delegate anything.");
+  if (approves.length) {
     const sources = new Set(await Promise.all([SOLANA_PROGRAMS.token, SOLANA_PROGRAMS.token2022].map((program) => associatedTokenAddress(owner, expected.mint, program))));
     for (const ix of approves) {
       const checked = ix.data[0] === TOKEN_APPROVE_CHECKED;
@@ -435,7 +435,7 @@ async function advanceOrder(ctx: ExecContext): Promise<AdvanceResult> {
     for (const [i, tx] of (raw.setupTxs ?? []).entries()) {
       const id = `setup-${i}`;
       if (!completedStep(ctx, id)) {
-        await assertFlashSolanaTx(tx, owner, { kind: "setup" });
+        await assertFlashSolanaTx(tx, owner, { kind: "setup", ...(await solanaSpend(req)) });
         // Rent and fees for these come from the funder unless Privy sponsors them.
         steps.push({ id, kind: "svm_tx", chain: "solana", label: "Set up token account", transactionBase64: tx, broadcast: true, sponsor: true });
         return { steps };

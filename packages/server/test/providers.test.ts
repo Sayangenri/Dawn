@@ -745,10 +745,19 @@ describe("Flash's Solana transactions", async () => {
   });
 
   it("lets setup open token accounts, and nothing else", async () => {
+    const setup = { kind: "setup" as const, mint: USDC, maxAmount: 25_000_000n };
     const ata = createAtaIdempotentInstruction(FLASH_PAYER, ownUsdc, OWNER, USDC, P.token);
-    await expect(assertFlashSolanaTx(build([ata]), OWNER, { kind: "setup" })).resolves.toBeUndefined();
-    await expect(assertFlashSolanaTx(build([ata, approve(ownUsdc, 1n)]), OWNER, { kind: "setup" })).rejects.toThrow(/delegate/);
+    await expect(assertFlashSolanaTx(build([ata]), OWNER, setup)).resolves.toBeUndefined();
     const jupiter = { programAddress: kit.address(P.jupiterV6), accounts: [], data: new Uint8Array(1) };
-    await expect(assertFlashSolanaTx(build([jupiter]), OWNER, { kind: "setup" })).rejects.toThrow(/program it shouldn't/);
+    await expect(assertFlashSolanaTx(build([jupiter]), OWNER, setup)).rejects.toThrow(/program it shouldn't/);
+  });
+
+  it("holds a delegation folded into setup to the same limits as its own step", async () => {
+    const setup = { kind: "setup" as const, mint: USDC, maxAmount: 25_000_000n };
+    const ata = createAtaIdempotentInstruction(FLASH_PAYER, ownUsdc, OWNER, USDC, P.token);
+    await expect(assertFlashSolanaTx(build([ata, approve(ownUsdc, 25_000_000n)]), OWNER, setup)).resolves.toBeUndefined();
+    await expect(assertFlashSolanaTx(build([ata, approve(ownUsdc, 30_000_000n)]), OWNER, setup)).rejects.toThrow(/more than this order spends/);
+    const other = await associatedTokenAddress(OWNER, "So11111111111111111111111111111111111111112", P.token);
+    await expect(assertFlashSolanaTx(build([ata, approve(other, 1n)]), OWNER, setup)).rejects.toThrow(/different token/);
   });
 });
