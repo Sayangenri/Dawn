@@ -18,7 +18,10 @@ export const PROVIDERS: Record<ProviderId, RouteProvider> = {
  * bridges from Solana USDC and back, with LI.FI as the fallback.
  */
 export function providersFor(req: RouteRequest): RouteProvider[] {
-  const order: ProviderId[] = req.chain === HOME_CHAIN && !req.contra ? ["jupiter", "flash"] : ["flash", "lifi"];
+  // Solana-to-Solana trades go through Jupiter only. It already routes across every Solana DEX, the fee payer covers
+  // it, and it never asks for a spending approval. Flash's Solana setup asks for an unlimited USDC delegation, which
+  // the server won't sign, so racing it here only ever made the trade fail.
+  const order: ProviderId[] = req.chain === HOME_CHAIN && !req.contra ? ["jupiter"] : ["flash", "lifi"];
   return order.map((id) => PROVIDERS[id]).filter((p) => p.enabled() && p.supports(req));
 }
 

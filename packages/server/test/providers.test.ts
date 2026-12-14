@@ -451,13 +451,13 @@ describe("routing", () => {
   const stock = { chain: "robinhood", address: TOKEN, decimals: 18, evmAddress: WALLET, solanaAddress: null, priceUsd: "186", notionalUsd: "4" } as const;
   const usdg = TWO_STEP_CONNECTORS.robinhood!;
 
-  it("races Jupiter and Flash for Solana tokens, and sends other chains through Flash", () => {
+  it("sends Solana tokens through Jupiter alone, and other chains through Flash", () => {
     const before = process.env.FLASH_API_KEY;
     process.env.FLASH_API_KEY = "test-key";
     resetEnvForTests();
     try {
       const sol = { ...stock, chain: "solana", address: "So11111111111111111111111111111111111111112", decimals: 9, solanaAddress: SOL_WALLET } as const;
-      expect(providersFor({ ...sol, side: "buy", usdcIn: "4" }).map((p) => p.id)).toEqual(["jupiter", "flash"]);
+      expect(providersFor({ ...sol, side: "buy", usdcIn: "4" }).map((p) => p.id)).toEqual(["jupiter"]);
       expect(providersFor({ ...stock, side: "sell", qtyIn: "1", solanaAddress: SOL_WALLET }).map((p) => p.id)[0]).toBe("flash");
     } finally {
       process.env.FLASH_API_KEY = before ?? "";
@@ -757,6 +757,8 @@ describe("Flash's Solana transactions", async () => {
     const ata = createAtaIdempotentInstruction(FLASH_PAYER, ownUsdc, OWNER, USDC, P.token);
     await expect(assertFlashSolanaTx(build([ata, approve(ownUsdc, 25_000_000n)]), OWNER, setup)).resolves.toBeUndefined();
     await expect(assertFlashSolanaTx(build([ata, approve(ownUsdc, 30_000_000n)]), OWNER, setup)).rejects.toThrow(/more than this order spends/);
+    // What Flash actually sends today: a delegation of the largest possible amount.
+    await expect(assertFlashSolanaTx(build([ata, approve(ownUsdc, 0xffff_ffff_ffff_ffffn)]), OWNER, setup)).rejects.toThrow(/unlimited access/);
     const other = await associatedTokenAddress(OWNER, "So11111111111111111111111111111111111111112", P.token);
     await expect(assertFlashSolanaTx(build([ata, approve(other, 1n)]), OWNER, setup)).rejects.toThrow(/different token/);
   });

@@ -402,6 +402,7 @@ export async function assertFlashSolanaTx(
       if (!source || !sources.has(source)) throw new Error("Refusing to sign: Flash's delegation is for a different token than this order spends.");
       if (checked && keyAt(ix.accountIndexes[1]) !== expected.mint) throw new Error("Refusing to sign: Flash's delegation names a different token.");
       const amount = readU64(ix.data, 1);
+      if (amount === 0xffff_ffff_ffff_ffffn) throw new Error("Refusing to sign: Flash asked for unlimited access to this token, not just this trade's amount.");
       if (expected.maxAmount !== null && amount > (expected.maxAmount * (10_000n + DELEGATE_SLACK_BPS)) / 10_000n) {
         throw new Error("Refusing to sign: Flash's delegation is for more than this order spends.");
       }
