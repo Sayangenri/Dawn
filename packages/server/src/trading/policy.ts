@@ -97,6 +97,21 @@ export const evmRules = () => [
   })),
 ];
 
+/** The System Program instruction names Privy's policy engine accepts, as its validation error lists them. */
+export const PRIVY_SYSTEM_INSTRUCTIONS = [
+  "Create",
+  "Assign",
+  "Transfer",
+  "CreateWithSeed",
+  "AdvanceNonceAccount",
+  "WithdrawNonceAccount",
+  "AuthorizeNonceAccount",
+  "Allocate",
+  "AllocateWithSeed",
+  "AssignWithSeed",
+  "TransferWithSeed",
+] as const;
+
 /** Token-program instructions venues send at the top level: delegations (Flash), revokes, and account setup. */
 const AGENT_TOKEN_INSTRUCTIONS = ["Approve", "ApproveChecked", "Revoke", "SyncNative", "InitializeAccount3", "InitializeImmutableOwner"];
 
@@ -164,10 +179,12 @@ export const solanaRules = (opts: { returnTo?: string } = {}) => {
       : []),
     ...SOLANA_TX_METHODS.map((method) => ({
       // Venues open accounts (a lending obligation, a token account) from the wallet. Nothing else on the System Program.
+      // Privy names the System Program's instructions itself: CreateAccount is "Create", CreateAccountWithSeed is
+      // "CreateWithSeed". Any other spelling fails its validation (see PRIVY_SYSTEM_INSTRUCTIONS).
       name: `Open accounts (${method})`,
       method,
       action: "ALLOW" as const,
-      conditions: [{ field_source: "solana_system_program_instruction" as const, field: "instructionName" as const, operator: "in" as const, value: ["Create", "CreateAccount", "CreateAccountWithSeed"] }],
+      conditions: [{ field_source: "solana_system_program_instruction" as const, field: "instructionName" as const, operator: "in" as const, value: ["Create", "CreateWithSeed"] }],
     })),
     {
       name: "Sign Flash order messages",

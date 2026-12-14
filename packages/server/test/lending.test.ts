@@ -18,7 +18,7 @@ vi.hoisted(() => {
   process.env.REDIS_URL ??= "redis://localhost:6379/15";
 });
 
-const { agentSolanaRules, pacificaMessageSuffix, solanaRules, SOLANA_ALLOWED_PROGRAMS } = await import("../src/trading/policy");
+const { agentSolanaRules, pacificaMessageSuffix, PRIVY_SYSTEM_INSTRUCTIONS, solanaRules, SOLANA_ALLOWED_PROGRAMS } = await import("../src/trading/policy");
 const { pacificaMessage } = await import("../src/perps/pacifica");
 
 type Rule = ReturnType<typeof solanaRules>[number];
@@ -118,6 +118,19 @@ describe("Solana signing policy", () => {
     const denied = conditionValues(rules.find((r) => r.name.startsWith("No direct token moves")))[0] as string[];
     expect(denied).not.toContain("TransferChecked");
     expect(denied).toContain("Transfer");
+  });
+
+  it("names System Program instructions only as Privy spells them, for people and agents", () => {
+    const accepted: readonly string[] = PRIVY_SYSTEM_INSTRUCTIONS;
+    for (const rules of [solanaRules(), agentSolanaRules("owner-usdc-account")]) {
+      const names = rules.flatMap((r) =>
+        (r.conditions as Array<{ field_source: string; field: string; value: unknown }>)
+          .filter((c) => c.field_source === "solana_system_program_instruction" && c.field === "instructionName")
+          .flatMap((c) => (Array.isArray(c.value) ? c.value : [c.value]) as string[]),
+      );
+      expect(names.length).toBeGreaterThan(0);
+      for (const name of names) expect(accepted, name).toContain(name);
+    }
   });
 
   it("signs only the Pacifica request types the app sends", () => {

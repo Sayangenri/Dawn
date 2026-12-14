@@ -7,8 +7,6 @@
  * Privy denies anything no rule allows, and DENY beats ALLOW. These rules are the enclave-side half
  * of the guardrails. The other half runs on our server before anything gets signed: caps, expiry,
  * and matching each payload against its quote. Both have to hold.
- *
- * `pnpm signer:test` checks these rules against Privy with a wallet that holds no funds.
  */
 import { env } from "../src/env";
 import { evmRules, solanaRules } from "../src/trading/policy";
