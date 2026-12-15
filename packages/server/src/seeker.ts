@@ -457,15 +457,18 @@ export async function seekerSwapOrder(input: { wallet: string; inputMint: string
     throw new AppError(503, "quote_unavailable", "Couldn't get a price for that trade right now. Try again in a moment.");
   });
   if (!order.outAmount || order.outAmount === "0") throw new AppError(422, "no_route", order.errorMessage ?? order.error ?? "There's no route for this trade.");
-  if (!order.transaction) {
-    const insufficient = /insufficient/i.test(order.errorMessage ?? order.error ?? "");
-    throw new AppError(422, "cannot_build", insufficient || !order.errorMessage ? "Your wallet doesn't hold enough for this trade, including a little SOL for the network fee." : order.errorMessage);
-  }
   if (order.inputMint !== inputMint || order.outputMint !== outputMint || order.inAmount !== input.amount) {
     throw new AppError(502, "bad_quote", "The quote came back for a different trade. Nothing was signed.");
   }
+  // Jupiter still prices a trade the wallet can't pay for; the app shows the price and says why it can't sign.
+  let cannotSign: string | null = null;
+  if (!order.transaction) {
+    const insufficient = /insufficient/i.test(order.errorMessage ?? order.error ?? "");
+    cannotSign = insufficient || !order.errorMessage ? "Your wallet doesn't hold enough for this trade, including a little SOL for the network fee." : order.errorMessage;
+  }
   return {
-    transaction: order.transaction,
+    transaction: order.transaction ?? null,
+    cannotSign,
     requestId: order.requestId!,
     inAmount: order.inAmount,
     outAmount: order.outAmount,

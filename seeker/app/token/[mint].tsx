@@ -204,7 +204,7 @@ function Trade({ t }: { t: TokenDetail }) {
   }
 
   async function swap() {
-    if (!quote) return
+    if (!quote?.order.transaction) return
     setBusy('swap')
     setError(null)
     try {
@@ -273,8 +273,9 @@ function Trade({ t }: { t: TokenDetail }) {
         </View>
       ) : null}
 
+      {quote?.order.cannotSign ? <Text style={{ color: colors.warn }}>{quote.order.cannotSign}</Text> : null}
       {quote ? (
-        <Button title={`Sign in wallet & ${side}`} loading={busy === 'swap'} onPress={() => void swap()} />
+        <Button title={`Sign in wallet & ${side}`} loading={busy === 'swap'} disabled={!quote.order.transaction} onPress={() => void swap()} />
       ) : (
         <Button
           title={!address ? 'Connect wallet to trade' : side === 'buy' ? `Get price for ${t.symbol}` : `Get price to sell ${t.symbol}`}

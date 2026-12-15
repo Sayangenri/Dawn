@@ -69,7 +69,9 @@ export interface Portfolio {
 }
 
 export interface SwapOrder {
-  transaction: string
+  /** Null when the wallet can't pay for the trade; cannotSign says why. */
+  transaction: string | null
+  cannotSign: string | null
   requestId: string
   inAmount: string
   outAmount: string
