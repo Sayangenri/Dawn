@@ -17,7 +17,8 @@ import { jupiterLendApi } from "../src/lending/markets";
 import { planAction } from "../src/lending/service";
 import { buildPacificaDeposit, pacificaMessage } from "../src/perps/pacifica";
 import { flashProvider, jupiterProvider, type ExecContext, type RouteProvider, type RouteRequest } from "../src/providers";
-import { associatedTokenAddress, getAccounts, simulateTransaction, simulationReason, tokenAccountAmount } from "../src/solana";
+import { associatedTokenAddress, getAccounts, lamportsOf, simulateTransaction, simulationReason, tokenAccountAmount } from "../src/solana";
+import { isSolShortfall, mayBeEmptyPayer } from "../src/trading/solana-gas";
 import { evaluateMessage, evaluateSolanaTransaction, type PolicyRule } from "../src/trading/policy-eval";
 import { solanaRules } from "../src/trading/policy";
 import { privy } from "../src/trading/signer";
@@ -39,7 +40,11 @@ async function balanceOf(mint: string, program: string = SOLANA_PROGRAMS.token):
 
 async function simulate(base64: string): Promise<string> {
   const sim = await simulateTransaction(base64, []);
-  return sim.err ? `fails: ${short(simulationReason(sim))}` : "ok";
+  if (!sim.err) return "ok";
+  // The same test the app runs before sending: a SOL shortfall gets a top-up from the gas wallet, anything else fails.
+  const payerEmpty = mayBeEmptyPayer(sim.err) && (await lamportsOf(wallet).catch(() => null)) === 0n;
+  if (isSolShortfall(sim.err, sim.logs, payerEmpty)) return `short of SOL, the app tops up first (${short(simulationReason(sim))})`;
+  return `fails: ${short(simulationReason(sim))}`;
 }
 
 function policyCells(live: PolicyRule[], repo: PolicyRule[], method: string, base64: string) {
