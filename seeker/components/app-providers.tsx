@@ -3,9 +3,13 @@ import { PropsWithChildren } from 'react'
 import { NetworkProvider } from '@/features/network/network-provider'
 import { MobileWalletProvider } from '@wallet-ui/react-native-web3js'
 import { useNetwork } from '@/features/network/use-network'
+import { ApiError } from '@/lib/api'
 
 const identity = { name: 'Dawn Scan', uri: 'https://trydawn.xyz', icon: 'brand/icon-192.png' }
-const queryClient = new QueryClient()
+// Retry network hiccups once, but not answers like "not found" or "invalid address", which won't change.
+const queryClient = new QueryClient({
+  defaultOptions: { queries: { retry: (count, error) => count < 2 && !(error instanceof ApiError && error.status < 500) } },
+})
 export function AppProviders({ children }: PropsWithChildren) {
   return (
     <QueryClientProvider client={queryClient}>

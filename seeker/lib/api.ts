@@ -79,7 +79,14 @@ export interface SwapOrder {
   router: string | null
 }
 
-export class ApiError extends Error {}
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status = 0,
+  ) {
+    super(message)
+  }
+}
 
 async function call<T>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
   let res: Response
@@ -93,7 +100,7 @@ async function call<T>(path: string, init?: { method?: string; body?: unknown })
     throw new ApiError("Can't reach Dawn right now. Check your connection.")
   }
   const data = await res.json().catch(() => null)
-  if (!res.ok) throw new ApiError(data?.error?.message ?? `Something went wrong (${res.status}).`)
+  if (!res.ok) throw new ApiError(data?.error?.message ?? `Something went wrong (${res.status}).`, res.status)
   return data as T
 }
 

@@ -83,6 +83,8 @@ export default function ScanScreen() {
               placeholderTextColor={colors.faint}
               autoCapitalize="none"
               autoCorrect={false}
+              returnKeyType="search"
+              onSubmitEditing={() => typed.trim() && open(typed, false)}
               style={[styles.input, { fontSize: 15 }]}
             />
             <View style={{ flexDirection: 'row', gap: 10 }}>
