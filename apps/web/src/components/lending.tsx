@@ -173,6 +173,9 @@ export function LendingSheet({
     }
   })();
 
+  // What Max stands for, shown in the box: rounded down, so it never reads more than there is.
+  const maxText = maxShown(available?.value ?? "0", isToken ? 6 : 2);
+
   // Health after the move, an estimate that follows the input. Max on a withdrawal is sized by the server.
   const n = max && action !== "withdraw_collateral" ? Number(available?.value ?? 0) : Number(amount) || 0;
   const borrowed = Number(position?.borrowedUsd ?? 0);
@@ -277,7 +280,7 @@ export function LendingSheet({
         <input
           id="lend-amount"
           inputMode="decimal"
-          value={max ? "Max" : amount}
+          value={max ? maxText : amount}
           onChange={(e) => {
             setMax(false);
             setAmount(e.target.value.replace(/[^0-9.]/g, ""));
@@ -363,4 +366,13 @@ export function LendingActionRow({ a }: { a: LendingActionView }) {
       )}
     </div>
   );
+}
+
+/** A Max amount for display, rounded down to `decimals` places with trailing zeros dropped (USDC keeps cents). */
+function maxShown(value: string, decimals: number): string {
+  const n = Number(value);
+  if (!(n > 0)) return "0";
+  const f = 10 ** decimals;
+  const down = (Math.floor(n * f) / f).toFixed(decimals);
+  return decimals === 2 ? down : down.replace(/\.?0+$/, "");
 }

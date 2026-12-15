@@ -37,6 +37,7 @@ import { ensureSolForTransaction } from "../trading/solana-gas";
 import { isPaperMode, signerStatus } from "../trading/service";
 import { loadSigningWallets, performServerStep, solanaSigningConfigured, type SigningWallets } from "../trading/signer";
 import { jupiterLimiter } from "../jupiter-api";
+import { borrowTokens, depositTokens, kaminoReserveStates, type KaminoReserveState } from "./kamino-reserve";
 import { jupiterLendApi, kaminoReserve, lendingMarkets, reservePriceUsd } from "./markets";
 
 /**
@@ -97,7 +98,7 @@ interface KaminoObligation {
   obligationTag?: number;
   state: {
     deposits: Array<{ depositReserve: string; depositedAmount: string; marketValueSf: string }>;
-    borrows: Array<{ borrowReserve: string; borrowedAmountSf: string; marketValueSf: string }>;
+    borrows: Array<{ borrowReserve: string; borrowedAmountSf: string; marketValueSf: string; cumulativeBorrowRateBsf?: { value: string[] } }>;
   };
   refreshedStats: {
     borrowLimit: string;
@@ -123,14 +124,55 @@ async function obligationOf(market: string, wallet: string): Promise<KaminoOblig
   }
 }
 
-/** USD value of a deposit or debt in one reserve, from the obligation's own marks. */
-function depositUsd(o: KaminoObligation | null, reserve: string): number {
+type Reserves = Map<string, KaminoReserveState>;
+
+/**
+ * Whole tokens deposited in one reserve, converted at the reserve's current rate. The obligation's own mark is only
+ * a fallback: it's as old as the obligation's last refresh, and reads 0 right after a first deposit.
+ */
+function depositQty(o: KaminoObligation | null, reserve: string, reserves: Reserves, priceUsd: number | null = null): number {
+  const d = o?.state.deposits.find((x) => x.depositReserve === reserve && x.depositReserve !== EMPTY);
+  if (!d) return 0;
+  const r = reserves.get(reserve);
+  if (r) return depositTokens(d.depositedAmount, r);
+  const price = priceUsd ?? 0;
+  return price > 0 ? fromKaminoSf(d.marketValueSf) / price : 0;
+}
+function depositUsd(o: KaminoObligation | null, reserve: string, reserves: Reserves): number {
+  const r = reserves.get(reserve);
+  if (r) return depositQty(o, reserve, reserves) * r.priceUsd;
   const d = o?.state.deposits.find((x) => x.depositReserve === reserve && x.depositReserve !== EMPTY);
   return d ? fromKaminoSf(d.marketValueSf) : 0;
 }
-function borrowUsd(o: KaminoObligation | null, reserve: string): number {
+
+/** Whole tokens owed to one reserve, interest included, or the obligation's own (possibly stale) mark as a fallback. */
+function borrowQty(o: KaminoObligation | null, reserve: string, reserves: Reserves, priceUsd: number): number {
+  const b = o?.state.borrows.find((x) => x.borrowReserve === reserve && x.borrowReserve !== EMPTY);
+  if (!b) return 0;
+  const r = reserves.get(reserve);
+  if (r) return borrowTokens(b.borrowedAmountSf, limbs(b.cumulativeBorrowRateBsf?.value), r);
+  return priceUsd > 0 ? fromKaminoSf(b.marketValueSf) / priceUsd : 0;
+}
+function borrowUsd(o: KaminoObligation | null, reserve: string, reserves: Reserves): number {
+  const r = reserves.get(reserve);
+  if (r) return borrowQty(o, reserve, reserves, r.priceUsd) * r.priceUsd;
   const b = o?.state.borrows.find((x) => x.borrowReserve === reserve && x.borrowReserve !== EMPTY);
   return b ? fromKaminoSf(b.marketValueSf) : 0;
+}
+
+/** A 256-bit number sent as four little-endian 64-bit limbs. */
+function limbs(value: string[] | undefined): bigint {
+  return (value ?? []).reduce((acc, v, k) => acc | (BigInt(v || "0") << BigInt(64 * k)), 0n);
+}
+
+/** Every reserve the wallet has a deposit or debt in, across its obligations. */
+function reservesIn(obligations: Iterable<KaminoObligation | null>): string[] {
+  const out: string[] = [];
+  for (const o of obligations) {
+    for (const d of o?.state.deposits ?? []) if (d.depositReserve !== EMPTY && d.depositedAmount !== "0") out.push(d.depositReserve);
+    for (const b of o?.state.borrows ?? []) if (b.borrowReserve !== EMPTY && b.borrowedAmountSf !== "0") out.push(b.borrowReserve);
+  }
+  return out;
 }
 
 interface ObligationTotals {
@@ -156,6 +198,8 @@ interface WalletState {
   wallet: string;
   markets: LendingMarketView[];
   obligations: Map<string, KaminoObligation | null>;
+  /** Current state of every Kamino reserve the wallet is in, for valuing its positions. */
+  reserves: Reserves;
   jupiter: { shares: bigint; assets: bigint } | null;
   walletUsdc: bigint;
   stockBalances: Map<string, bigint>;
@@ -180,7 +224,15 @@ async function walletState(wallet: string): Promise<WalletState> {
     tokenBalanceRaw(wallet, LENDING_USDC_MINT),
     Promise.all(collateralStocks().map(async (s) => [s.address, (await tokenBalanceRaw(wallet, s.address).catch(() => ({ raw: 0n }))).raw] as const)),
   ]);
-  return { wallet, markets, obligations: new Map(obligations), jupiter, walletUsdc: usdcBal.raw, stockBalances: new Map(stocks) };
+  const byMarket = new Map(obligations);
+  const inUse = reservesIn(byMarket.values());
+  const reserves = inUse.length
+    ? await kaminoReserveStates(inUse).catch((err) => {
+        logger.warn({ err: err instanceof Error ? err.message.slice(0, 200) : err }, "Kamino reserves unreadable; using the obligation's own marks");
+        return new Map() as Reserves;
+      })
+    : (new Map() as Reserves);
+  return { wallet, markets, obligations: byMarket, reserves, jupiter, walletUsdc: usdcBal.raw, stockBalances: new Map(stocks) };
 }
 
 function positionsOf(st: WalletState): LendingPositionView[] {
@@ -195,18 +247,19 @@ function positionsOf(st: WalletState): LendingPositionView[] {
     }
     const o = st.obligations.get(def.market!) ?? null;
     if (def.venue === "kamino_earn") {
-      const supplied = depositUsd(o, def.usdcReserve);
+      const supplied = depositUsd(o, def.usdcReserve, st.reserves);
       if (supplied > 0) out.push({ market, ...blank, suppliedUsd: supplied.toFixed(6) });
       continue;
     }
     // The borrow position: every stock posted in the xStocks obligation, and its USDC debt.
     const collateral = (market.collateral ?? []).flatMap((c) => {
-      const usd = depositUsd(o, c.reserve);
-      if (usd <= 0) return [];
-      return [{ ticker: c.ticker, symbol: c.symbol, qty: c.priceUsd ? (usd / c.priceUsd).toFixed(8) : "0", usd: usd.toFixed(2) }];
+      const qty = depositQty(o, c.reserve, st.reserves, c.priceUsd);
+      if (qty <= 0) return [];
+      const price = c.priceUsd ?? st.reserves.get(c.reserve)?.priceUsd ?? 0;
+      return [{ ticker: c.ticker, symbol: c.symbol, qty: qty.toFixed(8), usd: (qty * price).toFixed(2) }];
     });
     const collateralUsd = collateral.reduce((s, c) => s + Number(c.usd), 0);
-    const borrowed = borrowUsd(o, def.usdcReserve);
+    const borrowed = borrowUsd(o, def.usdcReserve, st.reserves);
     if (collateralUsd <= 0 && borrowed <= 0) continue;
     const t = totalsOf(o);
     out.push({
@@ -335,7 +388,7 @@ export async function planAction(wallet: string, input: LendingActionInput): Pro
       return { def, venue: def.venue, marketName: def.name, asset: "USDC", amount: amount.toFixed(), label: "Lend USDC", watch: usdcWatch("out", amount), build: kamino("deposit", def.usdcReserve, amount, USDC_DECIMALS) };
     }
     case "withdraw": {
-      const suppliedQty = D(depositUsd(o, def.usdcReserve)).div(usdcPrice);
+      const suppliedQty = D(depositQty(o, def.usdcReserve, st.reserves, usdcPrice));
       // Interest accrues every slot, so the full balance is read a hair low to never ask for more than is there.
       const amount = floorTo(input.max ? suppliedQty.mul(0.99999) : requested, USDC_DECIMALS);
       if (amount.lte(0)) throw badRequest("nothing_supplied", `You have nothing lent in ${def.name}.`);
@@ -361,9 +414,8 @@ export async function planAction(wallet: string, input: LendingActionInput): Pro
     case "withdraw_collateral": {
       const stock = stockFor(input.asset);
       const option = market.collateral?.find((c) => c.address === stock.address);
-      const postedUsd = depositUsd(o, stock.kaminoReserve!);
-      if (!option?.priceUsd || postedUsd <= 0) throw badRequest("nothing_posted", `You have no ${stock.symbol} posted.`);
-      const posted = postedUsd / option.priceUsd;
+      const posted = option?.priceUsd ? depositQty(o, stock.kaminoReserve!, st.reserves, option.priceUsd) : 0;
+      if (!option?.priceUsd || posted <= 0) throw badRequest("nothing_posted", `You have no ${stock.symbol} posted.`);
       const room = lendingMaxCollateralOut(posted, option.priceUsd, option.maxLtv, option.liquidationLtv, t);
       const amount = floorTo(input.max ? room * (t.borrowedUsd > 0 ? 0.995 : 0.99999) : requested, stock.decimals);
       if (amount.lte(0)) throw conflict("unsafe", "None of it can come out while the loan is this size. Repay some first.");
@@ -379,7 +431,7 @@ export async function planAction(wallet: string, input: LendingActionInput): Pro
       return { def, venue: def.venue, marketName: def.name, asset: "USDC", amount: amount.toFixed(), label: "Borrow USDC", watch: usdcWatch("in", amount.mul(0.999)), build: kamino("borrow", def.usdcReserve, amount, USDC_DECIMALS) };
     }
     case "repay": {
-      const debt = D(borrowUsd(o, def.usdcReserve)).div(usdcPrice);
+      const debt = D(borrowQty(o, def.usdcReserve, st.reserves, usdcPrice));
       if (debt.lte(0)) throw badRequest("no_debt", "There's no loan to repay.");
       // Repaying everything asks for a little more than the debt read a moment ago; Kamino only takes what's owed.
       const want = input.max ? debt.mul(1.001).add(0.01) : requested;
