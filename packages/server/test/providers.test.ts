@@ -690,7 +690,7 @@ describe("market data key", () => {
 describe("Flash's Solana transactions", async () => {
   const kit = await import("@solana/kit");
   const { SOLANA_PROGRAMS: P, SOLANA_USDC: USDC } = await import("@dawn/core");
-  const { assertFlashSolanaTx } = await import("../src/providers/flash");
+  const { assertFlashSolanaTx, capFlashDelegation } = await import("../src/providers/flash");
   const { associatedTokenAddress, computeBudgetInstructions, createAtaIdempotentInstruction, transferCheckedInstruction } = await import("../src/solana");
 
   const OWNER = "AX262Th9tP2jjm6sUC74GQMvTRCkZe2iaKHwzAGMgAvo";
@@ -750,6 +750,28 @@ describe("Flash's Solana transactions", async () => {
     await expect(assertFlashSolanaTx(build([ata]), OWNER, setup)).resolves.toBeUndefined();
     const jupiter = { programAddress: kit.address(P.jupiterV6), accounts: [], data: new Uint8Array(1) };
     await expect(assertFlashSolanaTx(build([jupiter]), OWNER, setup)).rejects.toThrow(/program it shouldn't/);
+  });
+
+  it("lowers Flash's unlimited delegation to what the order spends, then passes the check", async () => {
+    const setup = { kind: "setup" as const, mint: USDC, maxAmount: 25_000_000n };
+    const unlimited = build([...computeBudgetInstructions(20_000), approve(ownUsdc, 0xffff_ffff_ffff_ffffn)]);
+    await expect(assertFlashSolanaTx(unlimited, OWNER, setup)).rejects.toThrow(/unlimited access/);
+    const capped = capFlashDelegation(unlimited, OWNER, 25_000_000n);
+    const { decodeTransaction } = await import("../src/solana");
+    const ix = decodeTransaction(capped).instructions.find((i) => i.data[0] === 4)!;
+    expect(new DataView(ix.data.buffer, ix.data.byteOffset).getBigUint64(1, true)).toBe(25_500_000n);
+    await expect(assertFlashSolanaTx(capped, OWNER, setup)).resolves.toBeUndefined();
+    // Nothing else in the transaction changes.
+    expect(decodeTransaction(capped).instructions.length).toBe(decodeTransaction(unlimited).instructions.length);
+    expect(capFlashDelegation(capped, OWNER, 25_000_000n)).toBe(capped);
+  });
+
+  it("leaves a transaction someone already signed alone", async () => {
+    const { decodeTransaction, encodeTransaction } = await import("../src/solana");
+    const tx = decodeTransaction(build([approve(ownUsdc, 0xffff_ffff_ffff_ffffn)]));
+    tx.signatures[0] = new Uint8Array(64).fill(7);
+    const signed = encodeTransaction(tx);
+    expect(capFlashDelegation(signed, OWNER, 25_000_000n)).toBe(signed);
   });
 
   it("holds a delegation folded into setup to the same limits as its own step", async () => {

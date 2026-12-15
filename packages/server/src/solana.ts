@@ -147,6 +147,8 @@ export interface DecodedInstruction {
   programId: string | null;
   accountIndexes: number[];
   data: Uint8Array;
+  /** Where `data` starts within the message bytes, so a field can be rewritten before anyone signs. */
+  dataOffset?: number;
 }
 
 export interface DecodedTransaction {
@@ -202,8 +204,8 @@ export function decodeTransaction(base64: string): DecodedTransaction {
     let dlen: number;
     [dlen, m] = readShortVec(messageBytes, m);
     const data = messageBytes.slice(m, m + dlen);
+    instructions.push({ programId: staticAccounts[programIndex] ?? null, accountIndexes, data, dataOffset: m });
     m += dlen;
-    instructions.push({ programId: staticAccounts[programIndex] ?? null, accountIndexes, data });
   }
   const lookupTables: DecodedTransaction["lookupTables"] = [];
   if (versioned) {

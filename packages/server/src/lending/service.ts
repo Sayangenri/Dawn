@@ -58,6 +58,7 @@ const LENDING_PROGRAMS = [
   SOLANA_PROGRAMS.kaminoLend,
   SOLANA_PROGRAMS.kaminoFarms,
   SOLANA_PROGRAMS.jupiterLend,
+  SOLANA_PROGRAMS.addressLookupTable,
 ] as const;
 
 const VENUE_ACTIONS: Record<LendingVenue, readonly LendingAction[]> = {
@@ -249,7 +250,7 @@ export async function lendingSummary(userId: string): Promise<LendingSummaryView
 
 // ---- Planning a move ----
 
-interface Plan {
+export interface Plan {
   def: LendingMarketDef;
   venue: LendingVenue;
   marketName: string;
@@ -284,7 +285,8 @@ async function jupiterLendTx(path: "deposit" | "withdraw" | "redeem", body: Reco
   return res.transaction;
 }
 
-async function planAction(wallet: string, input: LendingActionInput): Promise<Plan> {
+/** Exported for the dry run, which builds the same transactions without sending them. */
+export async function planAction(wallet: string, input: LendingActionInput): Promise<Plan> {
   const def = lendingMarketDef(input.marketId);
   if (!def) throw badRequest("unknown_market", "That lending market isn't offered here.");
   if (!VENUE_ACTIONS[def.venue].includes(input.action)) throw badRequest("unsupported", `${def.name} doesn't do that. ${def.venue === "kamino_borrow" ? "Post stocks, borrow and repay here." : "Lend and withdraw USDC here."}`);

@@ -12,6 +12,12 @@ pnpm keys:check
 
 Restart the API and workers after changing `.env`. A file watcher isn't enough, because it only reloads `.env` when code changes.
 
+After changing the signer policy or any venue code, dry-run every kind of trade for a real wallet. It builds each transaction and signed message the app would send: token buys and sells, stocks, a token on another chain through Flash, lending, and perps margin and requests. Each one is checked against the app's own pre-sign checks, a Solana simulation, the live Privy policy and the rules in the repo. Nothing is signed or sent. Add `DRYRUN_TOKENS=<mint>:<decimals>` to include a token the wallet holds, so its sells get checked too:
+
+```bash
+pnpm trade:dryrun <solana wallet address>
+```
+
 **Stage 1: data and quotes.** None of these can move money. Paper trades use real routes as soon as these keys are in.
 
 | What | Where | Goes in | Without it |

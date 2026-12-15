@@ -48,6 +48,9 @@ export const SOLANA_ALLOWED_PROGRAMS = [
   SOLANA_PROGRAMS.kaminoFarms,
   SOLANA_PROGRAMS.pacifica,
   SOLANA_PROGRAMS.memo,
+  // Kamino's first deposit for a wallet creates a lookup table for it. A table only lists addresses; the most a
+  // misuse could cost is the table's rent.
+  SOLANA_PROGRAMS.addressLookupTable,
 ] as const;
 
 /** Pacifica's signed requests are its canonical JSON: keys sorted, so every one starts with the data field. */
@@ -118,15 +121,23 @@ export const PRIVY_SYSTEM_INSTRUCTIONS = [
  */
 export const MAX_PAYER_REFUND_LAMPORTS = 10_000_000n;
 
-/** Token-program instructions venues send at the top level: delegations (Flash), revokes, and account setup. */
-const AGENT_TOKEN_INSTRUCTIONS = ["Approve", "ApproveChecked", "Revoke", "SyncNative", "InitializeAccount3", "InitializeImmutableOwner"];
+/**
+ * Token-program instructions venues send at the top level: delegations (Flash), revokes, account setup, and closing
+ * the temporary or emptied accounts a swap leaves behind.
+ */
+const AGENT_TOKEN_INSTRUCTIONS = ["Approve", "ApproveChecked", "Revoke", "SyncNative", "InitializeAccount3", "InitializeImmutableOwner", "CloseAccount"];
 
 /**
  * Solana rules. Privy allows a transaction only when every instruction matches an ALLOW rule and none matches a
  * DENY rule, and it has no "not equal" test, so the two kinds of wallet are built differently:
  *
  * - A person's wallet: every known program is allowed, and the token moves the app never needs (Transfer,
- *   TransferChecked, Burn, CloseAccount) are denied outright. Their own withdrawals are signed by them, not here.
+ *   TransferChecked, Burn, SetAuthority) are denied outright. Their own withdrawals are signed by them, not here.
+ *
+ * CloseAccount is allowed: Jupiter closes the temporary accounts a route passes through, and the token account a
+ * full sell empties, on most swaps. The token program only closes an empty account (or a wrapped-SOL one), so the
+ * most a close can move is that account's rent and any wrapped SOL in it. The server's own check still refuses a
+ * close whose rent goes to anyone but the wallet; Privy can't express "the same wallet" in a shared policy.
  * - An agent's wallet (`returnTo` set, the owner's USDC token account): the token programs aren't allowed as a
  *   whole. Only the setup instructions venues use are, plus exactly one transfer: USDC, to the owner.
  */
@@ -146,7 +157,7 @@ export const solanaRules = (opts: { returnTo?: string; payer?: string | null } =
           field: "instructionName" as const,
           operator: "in" as const,
           // SetAuthority would hand a token account to someone else, which no venue ever needs.
-          value: agent ? ["Transfer", "Burn", "CloseAccount", "SetAuthority"] : ["Transfer", "TransferChecked", "Burn", "CloseAccount", "SetAuthority"],
+          value: agent ? ["Transfer", "Burn", "SetAuthority"] : ["Transfer", "TransferChecked", "Burn", "SetAuthority"],
         },
       ],
     })),

@@ -15,7 +15,7 @@ import { decodeFunctionData, erc20Abi, type Hex } from "viem";
 import { db, schema } from "../db/client";
 import { env } from "../env";
 import { fetchJson, HttpError, RateLimiter } from "../http";
-import { assertNoDirectTransfersFrom, assertProgramsAllowed, associatedTokenAddress, decodeTransaction, mintInfo, type DecodedInstruction } from "../solana";
+import { assertNoDirectTransfersFrom, assertProgramsAllowed, associatedTokenAddress, decodeTransaction, encodeTransaction, mintInfo, type DecodedInstruction } from "../solana";
 import type { AdvanceResult, ExecContext, ProviderQuote, RouteProvider, RouteRequest, StatusInput, StatusUpdate } from "./types";
 import { completedStep, isCrossChain, recipientOn, spentChain } from "./types";
 
@@ -415,6 +415,28 @@ export async function assertFlashSolanaTx(
   assertNoDirectTransfersFrom(rest, owner, { allowSystemTransferTo: [ownWsol] });
 }
 
+/**
+ * Flash asks for a delegation of the largest possible amount, once, and pulls each order through it. That would let
+ * Flash take the wallet's whole balance of the token at any time, so the app lowers it to what this order spends
+ * (plus the same small slack the check allows) before the wallet signs. Only a transaction nobody has signed yet
+ * can be changed this way; anything else is returned as it is, and the check then refuses it if it's too much.
+ */
+export function capFlashDelegation(base64: string, owner: string, maxAmount: bigint): string {
+  const tx = decodeTransaction(base64);
+  if (tx.signatures.some((s) => s.some((b) => b !== 0))) return base64;
+  const cap = (maxAmount * (10_000n + DELEGATE_SLACK_BPS)) / 10_000n;
+  let changed = false;
+  for (const ix of tx.instructions) {
+    const isToken = ix.programId === SOLANA_PROGRAMS.token || ix.programId === SOLANA_PROGRAMS.token2022;
+    if (!isToken || (ix.data[0] !== TOKEN_APPROVE && ix.data[0] !== TOKEN_APPROVE_CHECKED) || ix.data.length < 9 || ix.dataOffset === undefined) continue;
+    const authority = tx.staticAccounts[ix.accountIndexes[ix.data[0] === TOKEN_APPROVE_CHECKED ? 3 : 2]!];
+    if (authority !== owner || readU64(ix.data, 1) <= cap) continue;
+    new DataView(tx.messageBytes.buffer, tx.messageBytes.byteOffset, tx.messageBytes.byteLength).setBigUint64(ix.dataOffset + 1, cap, true);
+    changed = true;
+  }
+  return changed ? encodeTransaction(tx) : base64;
+}
+
 /** The most an order may spend from the Solana wallet, in base units, or null when the token's decimals can't be read. */
 async function solanaSpend(req: RouteRequest): Promise<{ mint: string; maxAmount: bigint | null }> {
   if (req.side === "buy") {
@@ -433,10 +455,13 @@ async function advanceOrder(ctx: ExecContext): Promise<AdvanceResult> {
 
   if (CHAINS[source].type === "solana") {
     const owner = recipientOn(req, "solana");
-    for (const [i, tx] of (raw.setupTxs ?? []).entries()) {
+    const spend = await solanaSpend(req);
+    const capped = (tx: string) => (spend.maxAmount === null ? tx : capFlashDelegation(tx, owner, spend.maxAmount));
+    for (const [i, original] of (raw.setupTxs ?? []).entries()) {
       const id = `setup-${i}`;
       if (!completedStep(ctx, id)) {
-        await assertFlashSolanaTx(tx, owner, { kind: "setup", ...(await solanaSpend(req)) });
+        const tx = capped(original);
+        await assertFlashSolanaTx(tx, owner, { kind: "setup", ...spend });
         // Rent and fees for these come from the funder unless Privy sponsors them.
         steps.push({ id, kind: "svm_tx", chain: "solana", label: "Set up token account", transactionBase64: tx, broadcast: true, sponsor: true });
         return { steps };
@@ -444,8 +469,9 @@ async function advanceOrder(ctx: ExecContext): Promise<AdvanceResult> {
     }
     if ((raw.setupTxs ?? []).length) raw = await recoverTopup(ctx, raw);
     if (raw.svm?.sponsoredDelegateTx && !completedStep(ctx, "delegate")) {
-      await assertFlashSolanaTx(raw.svm.sponsoredDelegateTx, owner, { kind: "delegate", ...(await solanaSpend(req)) });
-      steps.push({ id: "delegate", kind: "svm_tx", chain: "solana", label: "Authorize this trade", transactionBase64: raw.svm.sponsoredDelegateTx, broadcast: false });
+      const tx = capped(raw.svm.sponsoredDelegateTx);
+      await assertFlashSolanaTx(tx, owner, { kind: "delegate", ...spend });
+      steps.push({ id: "delegate", kind: "svm_tx", chain: "solana", label: "Authorize this trade", transactionBase64: tx, broadcast: false });
     }
     if (!completedStep(ctx, "order")) {
       if (!raw.svm?.orderMessage) throw new Error("The quote came back without an order to sign.");

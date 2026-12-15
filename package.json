@@ -23,7 +23,8 @@
     "perps:icons": "pnpm --filter @dawn/server perps:icons",
     "privy:policy": "pnpm --filter @dawn/server privy:policy",
     "keys:check": "pnpm --filter @dawn/server keys:check",
-    "agents:policies": "pnpm --filter @dawn/server agents:policies"
+    "agents:policies": "pnpm --filter @dawn/server agents:policies",
+    "trade:dryrun": "pnpm --filter @dawn/server trade:dryrun"
   },
   "devDependencies": {
     "typescript": "^5.9.3",

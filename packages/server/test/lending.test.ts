@@ -92,7 +92,9 @@ describe("Solana signing policy", () => {
     for (const p of [SOLANA_PROGRAMS.jupiterV6, SOLANA_PROGRAMS.kaminoLend, SOLANA_PROGRAMS.jupiterLend, SOLANA_PROGRAMS.pacifica, SOLANA_PROGRAMS.token, SOLANA_PROGRAMS.token2022]) expect(programs).toContain(p);
     expect(programs).not.toContain(SOLANA_PROGRAMS.system);
     const denied = conditionValues(rules.find((r) => r.name.startsWith("No direct token moves")))[0] as string[];
-    expect(denied).toEqual(expect.arrayContaining(["Transfer", "TransferChecked", "Burn", "CloseAccount", "SetAuthority"]));
+    expect(denied).toEqual(expect.arrayContaining(["Transfer", "TransferChecked", "Burn", "SetAuthority"]));
+    // Swaps close temporary and emptied accounts, so closing isn't denied; the server checks where the rent goes.
+    expect(denied).not.toContain("CloseAccount");
     expect(rules.some((r) => r.name.startsWith("USDC to owner"))).toBe(false);
   });
 

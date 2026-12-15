@@ -77,6 +77,8 @@ export const SOLANA_PROGRAMS = {
   token2022: "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
   associatedToken: "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
   memo: "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr",
+  /** Address lookup tables. Kamino creates one for a wallet's first deposit, to fit its transactions; it holds no funds. */
+  addressLookupTable: "AddressLookupTab1e1111111111111111111111111",
   /** Jupiter's aggregator (Metis routes). */
   jupiterV6: "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4",
   /** JupiterZ, Jupiter's RFQ settlement: market makers fill and pay the network fee. */
