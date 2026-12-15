@@ -2,6 +2,7 @@ import {
   D,
   QUOTE_HARD_TIMEOUT_MS,
   QUOTE_RACE_TIMEOUT_MS,
+  QUOTE_SOLE_PROVIDER_TIMEOUT_MS,
   evaluateGuardrails,
   scoreQuote,
   smoothedFailureRate,
@@ -86,7 +87,7 @@ export async function raceQuotes(req: RouteRequest, opts: { liquidityUsd: string
   const settled = await settleWithinWindow(
     providers.map((p) => p.quote(req, controller.signal)),
     QUOTE_RACE_TIMEOUT_MS,
-    QUOTE_HARD_TIMEOUT_MS,
+    providers.length === 1 ? QUOTE_SOLE_PROVIDER_TIMEOUT_MS : QUOTE_HARD_TIMEOUT_MS,
   );
   controller.abort();
 

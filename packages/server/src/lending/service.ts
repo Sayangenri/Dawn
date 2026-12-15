@@ -36,6 +36,7 @@ import { associatedTokenAddress, assertProgramsAllowed, decodeTransaction, feePa
 import { ensureSolForTransaction } from "../trading/solana-gas";
 import { isPaperMode, signerStatus } from "../trading/service";
 import { loadSigningWallets, performServerStep, solanaSigningConfigured, type SigningWallets } from "../trading/signer";
+import { jupiterLimiter } from "../jupiter-api";
 import { jupiterLendApi, kaminoReserve, lendingMarkets, reservePriceUsd } from "./markets";
 
 /**
@@ -165,7 +166,9 @@ async function walletState(wallet: string): Promise<WalletState> {
   const [markets, obligations, jupiter, usdcBal, stocks] = await Promise.all([
     lendingMarkets(),
     Promise.all(kaminoMarkets.map(async (m) => [m, await obligationOf(m, wallet)] as const)),
-    fetchJson<Array<{ token: { address: string }; shares: string; underlyingAssets: string }>>(`${jupiterLendApi().base}/earn/positions?users=${wallet}`, { headers: jupiterLendApi().headers, timeoutMs: 8_000, retries: 1 })
+    jupiterLimiter()
+      .acquire()
+      .then(() => fetchJson<Array<{ token: { address: string }; shares: string; underlyingAssets: string }>>(`${jupiterLendApi().base}/earn/positions?users=${wallet}`, { headers: jupiterLendApi().headers, timeoutMs: 8_000, retries: 1 }))
       .then((rows) => {
         const r = rows.find((x) => x.token.address === JUPITER_LEND.usdcVault);
         return r ? { shares: BigInt(r.shares || "0"), assets: BigInt(r.underlyingAssets || "0") } : { shares: 0n, assets: 0n };
@@ -281,7 +284,8 @@ async function ktx(action: "deposit" | "withdraw" | "borrow" | "repay", body: { 
 
 async function jupiterLendTx(path: "deposit" | "withdraw" | "redeem", body: Record<string, string>): Promise<string> {
   const { base, headers } = jupiterLendApi();
-  const res = await fetchJson<{ transaction?: string }>(`${base}/earn/${path}`, { method: "POST", headers, body, timeoutMs: 15_000 });
+  await jupiterLimiter().acquire();
+  const res = await fetchJson<{ transaction?: string }>(`${base}/earn/${path}`, { method: "POST", headers, body, timeoutMs: 15_000, retries: 2, retryOn: [429] });
   if (!res.transaction) throw new Error("Jupiter Lend returned no transaction.");
   return res.transaction;
 }

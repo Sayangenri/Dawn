@@ -16,12 +16,35 @@ export interface FetchJsonOptions {
   timeoutMs?: number;
   signal?: AbortSignal;
   retries?: number;
+  /** Which failed statuses to retry. Defaults to rate limits and gateway errors. */
+  retryOn?: readonly number[];
+}
+
+/** Longest the app waits for a rate-limit window to reset before retrying. */
+const MAX_RATE_LIMIT_WAIT_MS = 12_000;
+
+/**
+ * How long a rate-limited response asks to wait, in ms. Reads Retry-After (seconds) and the RateLimit-Reset and
+ * X-RateLimit-Reset headers, which hosts send either as seconds to wait or as the Unix time the window resets
+ * (Jupiter does the latter). Null when the response says nothing usable.
+ */
+export function rateLimitWaitMs(headers: Headers, now = Date.now()): number | null {
+  for (const name of ["retry-after", "ratelimit-reset", "x-ratelimit-reset"]) {
+    const raw = headers.get(name);
+    if (!raw) continue;
+    const value = Number(raw);
+    if (!Number.isFinite(value) || value < 0) continue;
+    // Anything this large is a timestamp, not a delay.
+    const ms = value > 1e9 ? value * 1000 - now : value * 1000;
+    return Math.min(Math.max(ms, 0), MAX_RATE_LIMIT_WAIT_MS);
+  }
+  return null;
 }
 
 const RETRYABLE = new Set([429, 502, 503, 504]);
 
 export async function fetchJson<T>(url: string, opts: FetchJsonOptions = {}): Promise<T> {
-  const { method = "GET", headers = {}, body, timeoutMs = 8_000, signal, retries = 0 } = opts;
+  const { method = "GET", headers = {}, body, timeoutMs = 8_000, signal, retries = 0, retryOn = [...RETRYABLE] } = opts;
   let attempt = 0;
   for (;;) {
     const timeout = AbortSignal.timeout(timeoutMs);
@@ -37,11 +60,10 @@ export async function fetchJson<T>(url: string, opts: FetchJsonOptions = {}): Pr
     });
     const text = await res.text();
     if (res.ok) return (text ? JSON.parse(text) : undefined) as T;
-    if (attempt < retries && RETRYABLE.has(res.status)) {
+    if (attempt < retries && retryOn.includes(res.status)) {
       attempt++;
-      const reset = Number(res.headers.get("ratelimit-reset") ?? res.headers.get("retry-after") ?? 0);
       const jitter = Math.random() * 150;
-      await new Promise((r) => setTimeout(r, Math.max(reset * 1000, 200 * 2 ** attempt) + jitter));
+      await new Promise((r) => setTimeout(r, Math.max(rateLimitWaitMs(res.headers) ?? 0, 200 * 2 ** attempt) + jitter));
       continue;
     }
     throw new HttpError(res.status, text, url);

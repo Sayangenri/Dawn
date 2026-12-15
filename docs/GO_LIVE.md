@@ -24,7 +24,7 @@ pnpm trade:dryrun <solana wallet address>
 |---|---|---|---|
 | Solana RPC | Helius, Triton or QuickNode | `SOLANA_RPC_URL` | Required in production. The public endpoint rate limits and drops sends. |
 | CoinGecko Demo key | coingecko.com/en/api/pricing | `COINGECKO_API_KEY` | About 5 data calls a minute, so charts and lists lag. |
-| Jupiter key | portal.jup.ag | `JUPITER_API_KEY` | Solana swaps use the keyless lite host, which is heavily rate limited. |
+| Jupiter key | portal.jup.ag | `JUPITER_API_KEY` | Solana swaps use the keyless lite host, which is heavily rate limited. The free key allows about 5 requests per 10 seconds for the whole app (API and workers together); `JUPITER_REQUESTS_PER_MINUTE` (default 24 per process) keeps under it. Raise it to match a paid plan. |
 | Flash key | app.definitive.fi > More > Flash | `FLASH_API_KEY` | Trades on other chains fall back to LI.FI only. |
 | Pyth key | pyth.network | `PYTH_API_KEY` | Share prices come from Pacifica's oracle, which covers only the stocks Pacifica lists as perps. The key's plan must include US equity feeds: Hermes answers 403 "Not entitled" otherwise, and the server then waits 10 minutes before asking again. |
 

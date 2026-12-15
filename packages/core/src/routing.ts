@@ -16,6 +16,11 @@ export const QUOTE_RACE_TIMEOUT_MS = 1500;
  * has a route. Flash and LI.FI were both measured going past 1.5s under normal conditions.
  */
 export const QUOTE_HARD_TIMEOUT_MS = 4500;
+/**
+ * When only one provider serves a route (Jupiter, for Solana tokens), there's nothing to race, and failing would
+ * leave no route at all. Wait long enough for a rate-limit window to reset instead.
+ */
+export const QUOTE_SOLE_PROVIDER_TIMEOUT_MS = 12_000;
 
 export const GUARDRAILS = {
   /** Reject buys above this price impact. */

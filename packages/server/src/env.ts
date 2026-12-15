@@ -57,6 +57,8 @@ const schema = z.object({
 
   /** Jupiter's API key (portal.jup.ag). Without one, swaps use the keyless lite host, which is heavily rate limited. */
   JUPITER_API_KEY: optional,
+  /** What the Jupiter key allows, per process. The free tier is about 30 a minute; raise this on a paid plan. */
+  JUPITER_REQUESTS_PER_MINUTE: z.coerce.number().min(1).default(24),
   /** Jupiter referral account that collects the app fee. Its fee token accounts (USDC, SOL) must be initialised first. */
   JUPITER_REFERRAL_ACCOUNT: optional,
   /**

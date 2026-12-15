@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   D,
   HOME_CHAIN,
@@ -18,6 +19,7 @@ import { fetchJson, HttpError } from "./http";
 import { logger } from "./logger";
 import { getSnapshots } from "./market/service";
 import { cachedJson } from "./redis";
+import { jupiterHeaders, jupiterLimiter } from "./jupiter-api";
 import { mintInfos } from "./solana";
 
 /**
@@ -192,14 +194,22 @@ export async function marketStatus(): Promise<StockMarketStatus> {
  * doesn't index. Keyed by mint.
  */
 async function jupiterPrices(mints: string[]): Promise<Record<string, { usdPrice: number; change24h: number | null }>> {
+  if (!mints.length) return {};
+  // Cached for a minute: these few stocks don't need second-by-second prices, and trades need the Jupiter allowance more.
+  const sorted = [...mints].sort();
+  const id = createHash("sha1").update(sorted.join(",")).digest("hex").slice(0, 16);
+  return cachedJson(`stocks:jupiter-prices:${id}`, 60, () => fetchJupiterPrices(sorted));
+}
+
+async function fetchJupiterPrices(mints: string[]): Promise<Record<string, { usdPrice: number; change24h: number | null }>> {
   const out: Record<string, { usdPrice: number; change24h: number | null }> = {};
-  if (!mints.length) return out;
-  const key = env().JUPITER_API_KEY;
-  const base = key ? "https://api.jup.ag/price/v3" : "https://lite-api.jup.ag/price/v3";
+  const base = env().JUPITER_API_KEY ? "https://api.jup.ag/price/v3" : "https://lite-api.jup.ag/price/v3";
   for (let i = 0; i < mints.length; i += 50) {
+    await jupiterLimiter().acquire();
     const res = await fetchJson<Record<string, { usdPrice?: number; priceChange24h?: number | null } | null>>(`${base}?ids=${mints.slice(i, i + 50).join(",")}`, {
-      headers: key ? { "x-api-key": key } : {},
+      headers: jupiterHeaders(),
       timeoutMs: 5_000,
+      retries: 1,
     });
     for (const [mint, p] of Object.entries(res ?? {})) {
       if (p?.usdPrice && Number.isFinite(p.usdPrice) && p.usdPrice > 0) out[mint] = { usdPrice: p.usdPrice, change24h: p.priceChange24h ?? null };

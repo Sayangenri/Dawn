@@ -2,7 +2,8 @@ import { D, SOLANA_PROGRAMS, SOLANA_USDC, USDC_DECIMALS, WSOL_MINT, fromBaseUnit
 import { createHash } from "node:crypto";
 import { env } from "../env";
 import { AppError } from "../errors";
-import { fetchJson, HttpError, RateLimiter } from "../http";
+import { fetchJson, HttpError, type RateLimiter } from "../http";
+import { jupiterLimiter } from "../jupiter-api";
 import { logger } from "../logger";
 import {
   assertNoDirectTransfersFrom,
@@ -100,11 +101,8 @@ export function payerRefundLamports(tx: DecodedTransaction, taker: string, payer
   return total;
 }
 
-let limiter: RateLimiter | undefined;
 function rate(): RateLimiter {
-  // The keyless host allows about 60 requests a minute; a key gets a much larger, paid allowance.
-  limiter ??= env().JUPITER_API_KEY ? new RateLimiter(1_200, 20) : new RateLimiter(55, 3);
-  return limiter;
+  return jupiterLimiter();
 }
 
 function base(): string {
@@ -227,7 +225,7 @@ async function fetchOrder(req: RouteRequest, usePayer: boolean, signal?: AbortSi
     params.set("referralFee", String(referralBps));
   }
   await rate().acquire();
-  const order = await fetchJson<JupiterOrderResponse>(`${base()}/order?${params}`, { headers: headers(), timeoutMs: 5_000, signal, retries: 1 });
+  const order = await fetchJson<JupiterOrderResponse>(`${base()}/order?${params}`, { headers: headers(), timeoutMs: 15_000, signal, retries: 2 });
   if (!order.outAmount || order.outAmount === "0") {
     throw new AppError(422, "no_route", order.errorMessage ?? order.error ?? "Jupiter found no route for this trade.");
   }
@@ -452,6 +450,9 @@ async function execute(ctx: ExecContext, raw: JupiterRaw, signedByUser: string):
       headers: headers(),
       body: { signedTransaction: finalTx, requestId: raw.requestId },
       timeoutMs: 30_000,
+      // A 429 is refused before Jupiter does anything, so it's safe to send again. Nothing else is retried here.
+      retries: 2,
+      retryOn: [429],
     });
   } catch (err) {
     // The transaction may well have landed. When its signature is already known, the status poll finds out.
