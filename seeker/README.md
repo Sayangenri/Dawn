@@ -2,19 +2,46 @@
 
 **Point your Seeker at any Solana token's QR code and know in two seconds whether it's safe to buy. Then buy it, signed by your own wallet, without leaving the app.**
 
-Dawn Scan is a native Android app for the Solana Seeker (and any Android phone) built on the Solana Mobile Expo template. It turns CoinGecko's on-chain token data into a plain-language safety verdict, and trades through Mobile Wallet Adapter so your keys never leave your wallet.
+Dawn Scan is a native Android app for the Solana Seeker (and any Android phone), built on the Solana Mobile Expo template. It is the phone companion to [Dawn Markets](https://trydawn.xyz). It turns CoinGecko's on-chain token data into a plain-language safety verdict, and trades through Mobile Wallet Adapter, so your keys never leave your wallet.
 
-- 📷 **Scan**: point the camera at a QR code, a Solana Pay code, or a token link (Jupiter, pump.fun, Solscan, a DEX). Haptics tell you the verdict before you read it: one tap for OK, a buzz for risk.
-- 🛡️ **Safety check**: CoinGecko trust score, mint and freeze authority, honeypot flag, holder concentration, liquidity and pool age, each explained in one line.
-- 🔥 **Discover**: trending Solana tokens, tokenized stocks (xStocks), and SOL, SKR, JUP, BONK prices.
-- 💸 **Trade**: buy or sell any token with SOL or USDC. Jupiter routes it; your wallet signs it on the phone.
-- 👛 **Wallet**: connect with Mobile Wallet Adapter, Sign In With Solana, and see your holdings valued by CoinGecko.
+**Nothing to set up.** The app runs against the live Dawn Markets backend. Download the APK from the [latest release](https://github.com/Sayangenri/Dawn/releases/latest), install it and use it. The website, [trydawn.xyz](https://trydawn.xyz), keeps working on desktop and phone browsers as before.
 
-**APK:** see the [latest release](https://github.com/Sayangenri/Dawn/releases) · **Website (same backend):** https://trydawn.xyz
+The app has four screens:
+
+- 🔥 **Discover:** trending Solana tokens, tokenized stocks (xStocks), and SOL, SKR, JUP and BONK prices.
+- 📷 **Scan** (new, only in this app): point the camera at a QR code, a Solana Pay code or a token link (Jupiter, pump.fun, Solscan, a DEX), or paste a token address. You get a safety verdict in a couple of seconds, and the phone vibrates with it: one tap for OK, a buzz for risk.
+- 🛡️ **Token:** price chart, top holders, and the safety verdict:
+  - **Looks OK**, **Be careful** or **High risk**;
+  - the reasons behind it: CoinGecko trust score, mint and freeze authority, honeypot flag, holder concentration, liquidity and pool age, each in one line.
+  - Then buy or sell it with SOL or USDC: Jupiter finds the route and your wallet signs it on the phone.
+- 👛 **Wallet:** connect with Mobile Wallet Adapter, Sign In With Solana, and see your holdings valued by CoinGecko.
 
 | Discover | Scan | Safety verdict | Wallet |
 | --- | --- | --- | --- |
 | ![Discover](docs/discover.png) | ![Scan](docs/scan.png) | ![Token](docs/token.png) | ![Wallet](docs/wallet.png) |
+
+## How to install and test it
+
+You need an Android phone or a Solana Seeker. There is nothing to build or configure.
+
+1. **Install.** On the phone, open the [latest release](https://github.com/Sayangenri/Dawn/releases/latest) and download `dawn-scan-v1.0.0.apk`. Open it and allow installing from that source when Android asks.
+2. **Have a wallet.** The Seeker's built-in Seed Vault works out of the box. On other Android phones, install Phantom or Solflare.
+3. **Discover.** Open Dawn Scan. Browse trending tokens, switch to **Stocks**, and tap any token.
+4. **Read the safety check.** The token screen shows:
+   - the price chart;
+   - the verdict (**Looks OK**, **Be careful** or **High risk**) with the reasons behind it;
+   - market stats and the top holders.
+5. **Scan.** Go to the **Scan** tab and tap **Allow camera**. Then either:
+   - point the camera at a QR code holding a token address or token link; or
+   - paste an address into the box and tap **Check token** (or press Enter). For example, BONK is `DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263`.
+
+   The phone vibrates with the verdict and the token opens.
+6. **Connect your wallet.** On any token, tap **Connect wallet to trade** and approve in your wallet.
+7. **Get a price.** Choose **Buy** or **Sell**, pay with **SOL** or **USDC**, enter an amount and tap **Get price**. You'll see how much you get, the price impact and the route. This works even with an empty wallet: the app tells you if you don't hold enough.
+8. **Buy (real money).** With a little SOL in the wallet (0.01 SOL is enough), tap **Sign in wallet & buy** and approve in your wallet. The trade lands on Solana mainnet and the app links to it on Solscan.
+9. **Sign in and see your holdings.** On the **Wallet** tab, tap **Sign in with Solana** and approve. The app confirms with **✓ Signed in**, and your tokens are listed with their value.
+
+Steps 1 to 7 and step 9 cost nothing. Only step 8 spends funds.
 
 ## Why it only makes sense on a phone
 
@@ -46,32 +73,11 @@ The safety verdict is computed from CoinGecko's token info and pool data by `saf
 - **Seeker-native touches**: camera QR scanning (`expo-camera`), haptic verdicts (`expo-haptics`), SKR price on the home screen, dark UI sized for the Seeker's screen.
 - Runs on **Solana mainnet**: real prices, real swaps.
 
-## Setup
-
-Requirements: Node 20+, JDK 17, Android SDK (API 37) with NDK 27.1, and an Android device or emulator with a Mobile Wallet Adapter wallet ([Fake Wallet](https://github.com/solana-mobile/mobile-wallet-adapter/releases) works for testing).
-
-```bash
-cd seeker
-cp .env.example .env        # optional: point EXPO_PUBLIC_API_URL at your own backend
-npm install
-npm run android             # builds a dev client and installs it on the connected device or emulator
-```
-
-Release APK:
-
-```bash
-npx expo prebuild -p android
-cd android && ./gradlew assembleRelease
-# APK: android/app/build/outputs/apk/release/app-release.apk
-```
-
-To run your own backend, see the repository root: the server needs `COINGECKO_API_KEY` (and `COINGECKO_PLAN=pro` for a paid key), plus Redis.
-
 ## Built during the hackathon (from Dec 1)
 
 Dawn Markets (the website at trydawn.xyz) is the existing project. Everything in this folder, and the `/v1/seeker` backend that serves it, is new and was built for this hackathon:
 
-- the native Android app in `seeker/` (Discover, Scan, Token safety and trading, Wallet);
+- the native Android app in `seeker/` (Discover, Scan, Token safety and trading, Wallet). The QR scanner and the safety verdict are new features that the website doesn't have;
 - `packages/server/src/seeker.ts` and `apps/api/src/routes/seeker.ts`: the CoinGecko proxy, the safety checks, wallet valuation, and swap building and relaying for wallets connected through Mobile Wallet Adapter.
 
 ## Credits
