@@ -22,7 +22,9 @@ export const KAMINO = {
 } as const;
 
 export const JUPITER_LEND = {
+  /** Keyless, and rate-limited hard. The server uses `apiKeyed` with its Jupiter key when it has one. */
   api: "https://lite-api.jup.ag/lend/v1",
+  apiKeyed: "https://api.jup.ag/lend/v1",
   program: "jup3YeL8QhtSx1e253b2FDvsMNC87fDrgQZivbrndc9",
   /** jlUSDC, the share token for USDC deposits. */
   usdcVault: "9BEcn9aPEmhSPbPQeFGjidRiEKki46fVQDyPpSQXPA2D",

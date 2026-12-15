@@ -1,3 +1,4 @@
+import { env } from "../env";
 import {
   JUPITER_LEND,
   KAMINO,
@@ -82,8 +83,18 @@ export async function collateralTerms(): Promise<Record<string, CollateralTerms>
   });
 }
 
+/**
+ * Jupiter Lend's API, with the app's Jupiter key when there is one. The keyless host allows only a few requests a
+ * minute for the whole server, which real traffic runs past.
+ */
+export function jupiterLendApi(): { base: string; headers: Record<string, string> } {
+  const key = env().JUPITER_API_KEY;
+  return key ? { base: JUPITER_LEND.apiKeyed, headers: { "x-api-key": key } } : { base: JUPITER_LEND.api, headers: {} };
+}
+
 export async function jupiterLendUsdc(): Promise<JupiterLendToken | undefined> {
-  const tokens = await cachedJson("lending:jupiter:tokens", 60, () => fetchJson<JupiterLendToken[]>(`${JUPITER_LEND.api}/earn/tokens`, { timeoutMs: 8_000, retries: 1 }));
+  const { base, headers } = jupiterLendApi();
+  const tokens = await cachedJson("lending:jupiter:tokens", 60, () => fetchJson<JupiterLendToken[]>(`${base}/earn/tokens`, { headers, timeoutMs: 8_000, retries: 1 }));
   return tokens.find((t) => t.address === JUPITER_LEND.usdcVault || t.assetAddress === LENDING_USDC_MINT);
 }
 

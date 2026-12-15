@@ -9,10 +9,11 @@
  * A move the wallet can't afford still gets its policy checked; its simulation will say so.
  * Nothing here calls Privy's signing endpoints, sends a transaction, or tops a wallet up.
  */
-import { CHAINS, JUPITER_LEND, KAMINO, LENDING_MARKETS, PACIFICA_SIGNED_TYPES, SOLANA_PROGRAMS, SOLANA_USDC, STOCK_TOKENS, WSOL_MINT, fromBaseUnits } from "@dawn/core";
+import { CHAINS, KAMINO, LENDING_MARKETS, PACIFICA_SIGNED_TYPES, SOLANA_PROGRAMS, SOLANA_USDC, STOCK_TOKENS, WSOL_MINT, fromBaseUnits } from "@dawn/core";
 import { randomUUID } from "node:crypto";
 import { env } from "../src/env";
 import { fetchJson } from "../src/http";
+import { jupiterLendApi } from "../src/lending/markets";
 import { planAction } from "../src/lending/service";
 import { buildPacificaDeposit, pacificaMessage } from "../src/perps/pacifica";
 import { flashProvider, jupiterProvider, type ExecContext, type RouteProvider, type RouteRequest } from "../src/providers";
@@ -140,7 +141,7 @@ async function main() {
         try {
           const venueTx =
             def.venue === "jupiter_earn"
-              ? await fetchJson<{ transaction?: string }>(`${JUPITER_LEND.api}/earn/${action === "supply" ? "deposit" : "withdraw"}`, { method: "POST", body: { asset: SOLANA_USDC, signer: wallet, amount: "1000000" }, timeoutMs: 15_000 })
+              ? await fetchJson<{ transaction?: string }>(`${jupiterLendApi().base}/earn/${action === "supply" ? "deposit" : "withdraw"}`, { method: "POST", headers: jupiterLendApi().headers, body: { asset: SOLANA_USDC, signer: wallet, amount: "1000000" }, timeoutMs: 15_000 })
               : await fetchJson<{ transaction?: string }>(`${KAMINO.api}/ktx/klend/${action === "supply" ? "deposit" : "withdraw"}`, { method: "POST", body: { wallet, market: def.market!, reserve: def.usdcReserve, amount: "1" }, timeoutMs: 15_000 });
           if (!venueTx.transaction) throw new Error("no transaction");
           rows.push({ move, app: `app refused (${why}); built by the venue`, sim: await simulate(venueTx.transaction), ...policyCells(live, repo, "signAndSendTransaction", venueTx.transaction) });
