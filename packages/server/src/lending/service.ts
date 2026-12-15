@@ -127,6 +127,20 @@ async function obligationOf(market: string, wallet: string): Promise<KaminoOblig
 type Reserves = Map<string, KaminoReserveState>;
 
 /**
+ * Kamino refuses a withdrawal that leaves less than a sliver of value behind (NetValueRemainingTooSmall): on
+ * 2026-12-15 leaving $0.0001 failed and $0.01 passed. Withdrawals that would leave less than this take everything.
+ */
+const KAMINO_MIN_REMAINING_USD = 0.01;
+
+/**
+ * What to ask Kamino for to empty a deposit: a little more than is there. Kamino caps a withdrawal at the deposit,
+ * so this takes all of it, including interest accrued since it was read, and leaves nothing behind.
+ */
+function askForAll(qty: Decimal): Decimal {
+  return qty.mul(1.001).add(0.01);
+}
+
+/**
  * Whole tokens deposited in one reserve, converted at the reserve's current rate. The obligation's own mark is only
  * a fallback: it's as old as the obligation's last refresh, and reads 0 right after a first deposit.
  */
@@ -389,16 +403,18 @@ export async function planAction(wallet: string, input: LendingActionInput): Pro
     }
     case "withdraw": {
       const suppliedQty = D(depositQty(o, def.usdcReserve, st.reserves, usdcPrice));
-      // Interest accrues every slot, so the full balance is read a hair low to never ask for more than is there.
-      const amount = floorTo(input.max ? suppliedQty.mul(0.99999) : requested, USDC_DECIMALS);
-      if (amount.lte(0)) throw badRequest("nothing_supplied", `You have nothing lent in ${def.name}.`);
-      if (amount.gt(suppliedQty)) throw conflict("insufficient_balance", `You have $${suppliedQty.toFixed(2)} in ${def.name}.`);
+      if (suppliedQty.lte(0)) throw badRequest("nothing_supplied", `You have nothing lent in ${def.name}.`);
+      // Kamino refuses a withdrawal that leaves a sliver behind, so Max, or anything that close to it, takes it all.
+      const all = input.max || suppliedQty.sub(requested).lt(KAMINO_MIN_REMAINING_USD / usdcPrice);
+      const amount = floorTo(all ? suppliedQty : requested, USDC_DECIMALS);
+      if (amount.lte(0)) throw badRequest("amount_too_small", "Enter an amount.");
+      if (!all && amount.gt(suppliedQty)) throw conflict("insufficient_balance", `You have $${suppliedQty.toFixed(2)} in ${def.name}.`);
       if (market.liquidityUsd !== null && amount.gt(market.liquidityUsd)) throw conflict("no_liquidity", `${def.name} only has $${market.liquidityUsd.toFixed(0)} free to withdraw right now.`);
       // USDC lent in the xStocks market also backs any loan there; taking it out can't push the loan past the app's limit.
       if (t.borrowedUsd > 0 && (t.liquidationLimitUsd - amount.toNumber()) / t.borrowedUsd < LENDING_MIN_HEALTH) {
         throw conflict("unsafe", "That USDC is also backing your loan in this market. Repay some first.");
       }
-      return { def, venue: def.venue, marketName: def.name, asset: "USDC", amount: amount.toFixed(), label: "Withdraw USDC", watch: usdcWatch("in", amount.mul(0.999)), build: kamino("withdraw", def.usdcReserve, amount, USDC_DECIMALS) };
+      return { def, venue: def.venue, marketName: def.name, asset: "USDC", amount: amount.toFixed(), label: "Withdraw USDC", watch: usdcWatch("in", amount.mul(0.999)), build: kamino("withdraw", def.usdcReserve, all ? askForAll(suppliedQty) : amount, USDC_DECIMALS) };
     }
     case "supply_collateral": {
       const stock = stockFor(input.asset);
@@ -417,10 +433,12 @@ export async function planAction(wallet: string, input: LendingActionInput): Pro
       const posted = option?.priceUsd ? depositQty(o, stock.kaminoReserve!, st.reserves, option.priceUsd) : 0;
       if (!option?.priceUsd || posted <= 0) throw badRequest("nothing_posted", `You have no ${stock.symbol} posted.`);
       const room = lendingMaxCollateralOut(posted, option.priceUsd, option.maxLtv, option.liquidationLtv, t);
-      const amount = floorTo(input.max ? room * (t.borrowedUsd > 0 ? 0.995 : 0.99999) : requested, stock.decimals);
+      // With no loan it can all come out, and Kamino refuses a withdrawal that leaves a sliver, so near-all takes all.
+      const all = t.borrowedUsd <= 0 && (input.max || (posted - requested.toNumber()) * option.priceUsd < KAMINO_MIN_REMAINING_USD);
+      const amount = floorTo(all ? posted : input.max ? room * 0.995 : requested, stock.decimals);
       if (amount.lte(0)) throw conflict("unsafe", "None of it can come out while the loan is this size. Repay some first.");
-      if (amount.gt(room)) throw conflict("unsafe", `At most ${room.toFixed(4)} ${stock.symbol} can come out while keeping the loan safe.`);
-      return { def, venue: def.venue, marketName: def.name, asset: stock.symbol, amount: amount.toFixed(), label: `Take back ${stock.symbol}`, watch: { mint: stock.address, tokenProgram: SOLANA_PROGRAMS.token2022, direction: "in", raw: toRaw(amount.mul(0.999), stock.decimals) }, build: kamino("withdraw", stock.kaminoReserve!, amount, stock.decimals) };
+      if (!all && amount.gt(room)) throw conflict("unsafe", `At most ${room.toFixed(4)} ${stock.symbol} can come out while keeping the loan safe.`);
+      return { def, venue: def.venue, marketName: def.name, asset: stock.symbol, amount: amount.toFixed(), label: `Take back ${stock.symbol}`, watch: { mint: stock.address, tokenProgram: SOLANA_PROGRAMS.token2022, direction: "in", raw: toRaw(amount.mul(0.999), stock.decimals) }, build: kamino("withdraw", stock.kaminoReserve!, all ? askForAll(D(posted)) : amount, stock.decimals) };
     }
     case "borrow": {
       const room = lendingMaxBorrow(t.borrowLimitUsd, t.liquidationLimitUsd, t.borrowedUsd) / usdcPrice;
