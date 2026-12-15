@@ -10,6 +10,7 @@ import {
   associatedTokenAddress,
   cosignTransaction,
   decodeTransaction,
+  type DecodedTransaction,
   feePayerOf,
   getAccounts,
   getTransactionDetail,
@@ -83,6 +84,26 @@ const JITO_TIP_ACCOUNTS = [
   "DttWaMuVvTiduZRnguLF7jNxTgiMBZ1hyAumKUiL2KRL",
   "3AVi9Tg9Uo68tJfuvoKvqKNWKkC5wPdSSdeBnizKZ6jT",
 ];
+
+/**
+ * When the app's payer covers a swap, Jupiter has the wallet pay part of that cost back to the payer in SOL
+ * (about 0.00075 SOL seen). That's the one SOL transfer out of the wallet allowed, to the payer only, up to this.
+ */
+export const MAX_PAYER_REFUND_LAMPORTS = 10_000_000n;
+
+/** SOL the swap has the wallet send to the app's payer. Throws when it's more than the refund cap. */
+export function payerRefundLamports(tx: DecodedTransaction, taker: string, payer: string): bigint {
+  let total = 0n;
+  for (const ix of tx.instructions) {
+    if (ix.programId !== SOLANA_PROGRAMS.system || ix.data.length < 12) continue;
+    const kind = new DataView(ix.data.buffer, ix.data.byteOffset, ix.data.byteLength).getUint32(0, true);
+    if (kind !== 2) continue;
+    if (tx.staticAccounts[ix.accountIndexes[0]!] !== taker || tx.staticAccounts[ix.accountIndexes[1]!] !== payer) continue;
+    total += new DataView(ix.data.buffer, ix.data.byteOffset, ix.data.byteLength).getBigUint64(4, true);
+  }
+  if (total > MAX_PAYER_REFUND_LAMPORTS) throw new Error("Refusing to sign: the swap asks the wallet for more SOL toward fees than it should.");
+  return total;
+}
 
 let limiter: RateLimiter | undefined;
 function rate(): RateLimiter {
@@ -292,8 +313,10 @@ async function checkTransaction(raw: JupiterRaw, userId: string): Promise<void> 
   if (!signers.includes(raw.taker)) throw new Error("Refusing to sign: the swap isn't signed by the trading wallet.");
   const payerSigns = !!raw.payer && signers.includes(raw.payer);
   // The payer only holds SOL, and the simulation below caps what it can lose (fees, rent, a priority tip), so
-  // its transfers aren't refused one by one. The user's are: only into their own wrapped-SOL account, or a tip.
-  assertNoDirectTransfersFrom(tx, raw.taker, { allowSystemTransferTo: [...(await wsolAccounts(raw)), ...JITO_TIP_ACCOUNTS] });
+  // its transfers aren't refused one by one. The user's are: only into their own wrapped-SOL account, a tip, or
+  // a small, capped repayment to the app's payer for covering the fees.
+  const refundTo = payerSigns && payerRefundLamports(tx, raw.taker, raw.payer!) > 0n ? [raw.payer!] : [];
+  assertNoDirectTransfersFrom(tx, raw.taker, { allowSystemTransferTo: [...(await wsolAccounts(raw)), ...JITO_TIP_ACCOUNTS, ...refundTo] });
 
   const inAccount = raw.inputMint === WSOL_MINT ? raw.taker : await associatedTokenAddress(raw.taker, raw.inputMint, raw.inProgram);
   const outAccount = raw.outputMint === WSOL_MINT ? raw.taker : await associatedTokenAddress(raw.taker, raw.outputMint, raw.outProgram);

@@ -763,3 +763,29 @@ describe("Flash's Solana transactions", async () => {
     await expect(assertFlashSolanaTx(build([ata, approve(other, 1n)]), OWNER, setup)).rejects.toThrow(/different token/);
   });
 });
+
+describe("Jupiter payer refund", () => {
+  const TAKER = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
+  const PAYER = "4e1y9WB2DFAxQqGCxuX4zA32fo4XBR1uFM8U5ULQY1sF";
+  const STRANGER = "AK9funqez7KXpf5MQb7ygvmPtw7AuukLX84cadtwyccV";
+  const transfer = (to: number, lamports: bigint) => {
+    const data = new Uint8Array(12);
+    const view = new DataView(data.buffer);
+    view.setUint32(0, 2, true);
+    view.setBigUint64(4, lamports, true);
+    return { programId: "11111111111111111111111111111111", accountIndexes: [0, to], data };
+  };
+  const tx = (...instructions: ReturnType<typeof transfer>[]) =>
+    ({ staticAccounts: [TAKER, PAYER, STRANGER], instructions }) as unknown as import("../src/solana").DecodedTransaction;
+
+  it("allows the small repayment Jupiter adds when the app's payer covers fees", async () => {
+    const { payerRefundLamports } = await import("../src/providers/jupiter");
+    expect(payerRefundLamports(tx(transfer(1, 754_475n)), TAKER, PAYER)).toBe(754_475n);
+    expect(payerRefundLamports(tx(transfer(2, 754_475n)), TAKER, PAYER)).toBe(0n);
+  });
+
+  it("refuses a repayment over the cap", async () => {
+    const { payerRefundLamports } = await import("../src/providers/jupiter");
+    expect(() => payerRefundLamports(tx(transfer(1, 6_000_000n), transfer(1, 6_000_000n)), TAKER, PAYER)).toThrow(/more SOL toward fees/);
+  });
+});
