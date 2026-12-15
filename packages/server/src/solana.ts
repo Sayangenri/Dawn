@@ -615,38 +615,130 @@ export async function findTransactionBySignature(owner: string, signature: strin
 // ---------------------------------------------------------------------------------------------------------
 // Transactions the server builds and signs itself
 
-/** Builds, signs and sends a transaction paid for by this key. Returns its signature. */
-export async function sendWithKey(secret: string, instructions: Instruction[]): Promise<string> {
+/** Priority fee bounds for the app's own transactions, in micro-lamports per compute unit. */
+const MIN_PRIORITY_MICROLAMPORTS = 1_000_000n;
+const MAX_PRIORITY_MICROLAMPORTS = 5_000_000n;
+
+/**
+ * A priority fee likely to land now: the 75th percentile of what recent blocks paid to write these accounts,
+ * kept within bounds. A transaction with no priority fee is often dropped on mainnet.
+ */
+export async function priorityFeeMicroLamports(writable: string[]): Promise<bigint> {
+  const recent = await solanaRpc<Array<{ prioritizationFee: number }>>("getRecentPrioritizationFees", [writable]).catch(() => []);
+  const fees = recent
+    .map((r) => BigInt(r.prioritizationFee))
+    .filter((f) => f > 0n)
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const p75 = fees.length ? fees[Math.floor(fees.length * 0.75)]! : 0n;
+  return p75 < MIN_PRIORITY_MICROLAMPORTS ? MIN_PRIORITY_MICROLAMPORTS : p75 > MAX_PRIORITY_MICROLAMPORTS ? MAX_PRIORITY_MICROLAMPORTS : p75;
+}
+
+export async function blockHeight(): Promise<bigint> {
+  return BigInt(await solanaRpc<number>("getBlockHeight", [{ commitment: "confirmed" }]));
+}
+
+/**
+ * Builds, signs, sends and confirms a transaction paid for by this key, with a priority fee. The signed
+ * transaction is sent again every couple of seconds until it confirms, so a dropped copy doesn't strand it; once
+ * its blockhash has expired it can never land, so the error is final and nothing was spent. `units` caps the
+ * compute it may use, which also caps the fee. Returns its signature.
+ */
+export async function sendWithKey(secret: string, instructions: Instruction[], opts: { units?: number } = {}): Promise<string> {
+  const { wire, lastValidBlockHeight } = await signWithKey(secret, instructions, opts);
+  return broadcastUntilLanded(wire, { lastValidBlockHeight });
+}
+
+/**
+ * Sends a fully signed transaction and keeps sending it every couple of seconds until it confirms, since a single
+ * copy is easily dropped. Stops for good once its blockhash has expired, when it can never land (nothing was spent).
+ * The first send runs preflight, so a transaction that can't work fails at once with the reason. Returns its signature.
+ */
+export async function broadcastUntilLanded(wire: string, opts: { lastValidBlockHeight?: bigint } = {}): Promise<string> {
+  const signature = await sendRawTransaction(wire);
+  const blockhash = opts.lastValidBlockHeight === undefined ? decodeTransaction(wire).recentBlockhash : null;
+  let lastSend = Date.now();
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 1_000));
+    const status = await signatureStatus(signature);
+    if (status?.err) throw new Error(`Solana transaction ${signature} failed on-chain.`);
+    if (status?.landed) return signature;
+    if (await expired(opts.lastValidBlockHeight, blockhash)) {
+      // One last look, in case it landed in the block that ended the wait.
+      const last = await signatureStatus(signature);
+      if (last?.landed && !last.err) return signature;
+      throw new SolanaNotLandedError(signature);
+    }
+    if (Date.now() - lastSend >= 2_000) {
+      lastSend = Date.now();
+      await solanaRpc<string>("sendTransaction", [wire, { encoding: "base64", skipPreflight: true, maxRetries: 0 }], { timeoutMs: 6_000, retries: 0 }).catch(() => undefined);
+    }
+  }
+}
+
+async function signatureStatus(signature: string): Promise<{ err: unknown; landed: boolean } | null> {
+  const res = await solanaRpc<{ value: Array<{ err: unknown; confirmationStatus?: string } | null> }>("getSignatureStatuses", [[signature]], { timeoutMs: 6_000 }).catch(() => null);
+  const status = res?.value?.[0];
+  if (!status) return null;
+  return { err: status.err, landed: status.confirmationStatus === "confirmed" || status.confirmationStatus === "finalized" };
+}
+
+/** Whether a transaction's blockhash can no longer land: past its last valid block, or no longer valid at all. */
+async function expired(lastValidBlockHeight: bigint | undefined, blockhash: string | null): Promise<boolean> {
+  if (lastValidBlockHeight !== undefined) {
+    const height = await blockHeight().catch(() => null);
+    return height !== null && height > lastValidBlockHeight;
+  }
+  if (!blockhash) return false;
+  const res = await solanaRpc<{ value: boolean }>("isBlockhashValid", [blockhash, { commitment: "processed" }], { timeoutMs: 6_000 }).catch(() => null);
+  return res?.value === false;
+}
+
+/** Builds and signs a transaction paid for by this key, with a compute limit and a current priority fee. */
+export async function signWithKey(secret: string, instructions: Instruction[], opts: { units?: number } = {}): Promise<{ wire: string; lastValidBlockHeight: bigint; microLamports: bigint }> {
   const signer = await createKeyPairSignerFromBytes(parseSolanaSecretKey(secret));
-  const { blockhash, lastValidBlockHeight } = await latestBlockhash();
+  const writable = new Set<string>([signer.address]);
+  for (const ix of instructions) for (const acct of ix.accounts ?? []) if (acct.role === AccountRole.WRITABLE || acct.role === AccountRole.WRITABLE_SIGNER) writable.add(acct.address);
+  const [{ blockhash, lastValidBlockHeight }, microLamports] = await Promise.all([latestBlockhash(), priorityFeeMicroLamports([...writable])]);
   const message = pipe(
     createTransactionMessage({ version: 0 }),
     (m) => setTransactionMessageFeePayerSigner(signer, m),
     (m) => setTransactionMessageLifetimeUsingBlockhash({ blockhash: blockhash as Blockhash, lastValidBlockHeight }, m),
-    (m) => appendTransactionMessageInstructions(instructions, m),
+    (m) => appendTransactionMessageInstructions([...computeBudgetInstructions(opts.units ?? 60_000, microLamports), ...instructions], m),
   );
-  const signed = await signTransactionMessageWithSigners(message);
-  return sendRawTransaction(getBase64EncodedWireTransaction(signed));
+  return { wire: getBase64EncodedWireTransaction(await signTransactionMessageWithSigners(message)), lastValidBlockHeight, microLamports };
 }
 
-/** Sends SOL from the wallet behind this key. */
+/** The transaction's blockhash expired before it landed, so it never will: nothing was spent. */
+export class SolanaNotLandedError extends Error {
+  constructor(readonly signature: string) {
+    super(`Solana transaction ${signature} didn't land before its blockhash expired.`);
+    this.name = "SolanaNotLandedError";
+  }
+}
+
+/** Sends SOL from the wallet behind this key and waits for it to land. */
 export async function sendSolanaLamports(secret: string, to: string, lamports: bigint | number): Promise<string> {
+  return sendWithKey(secret, [await solTransferInstruction(secret, to, lamports)], { units: TRANSFER_UNITS });
+}
+
+/** A transfer needs very little compute, which keeps the priority fee tiny. */
+export const TRANSFER_UNITS = 2_000;
+
+/** The System Program transfer of `lamports` from this key's wallet to `to`. */
+export async function solTransferInstruction(secret: string, to: string, lamports: bigint | number): Promise<Instruction> {
   const key = await solanaKey(secret);
-  // The System Program's transfer: instruction 2, then the amount, both little-endian.
   const data = new Uint8Array(12);
   const view = new DataView(data.buffer);
   view.setUint32(0, SYSTEM_TRANSFER, true);
   view.setBigUint64(4, BigInt(lamports), true);
-  return sendWithKey(secret, [
-    {
-      programAddress: address(SOLANA_PROGRAMS.system),
-      accounts: [
-        { address: address(key.address), role: AccountRole.WRITABLE_SIGNER },
-        { address: address(to), role: AccountRole.WRITABLE },
-      ],
-      data,
-    },
-  ]);
+  return {
+    programAddress: address(SOLANA_PROGRAMS.system),
+    accounts: [
+      { address: address(key.address), role: AccountRole.WRITABLE_SIGNER },
+      { address: address(to), role: AccountRole.WRITABLE },
+    ],
+    data,
+  };
 }
 
 /** An SPL Memo instruction signed by the key's own address, so the memo shows who wrote it. */
@@ -663,9 +755,7 @@ export async function memoInstruction(secret: string, memo: string): Promise<Ins
 
 /** Writes a memo on-chain and waits for it to land. */
 export async function writeMemo(secret: string, memo: string): Promise<string> {
-  const signature = await sendWithKey(secret, [await memoInstruction(secret, memo)]);
-  await waitForSolanaTx(signature);
-  return signature;
+  return sendWithKey(secret, [await memoInstruction(secret, memo)]);
 }
 
 /** Recent memos written by an address, newest first, as `{ signature, memo }`. */

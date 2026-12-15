@@ -6,7 +6,7 @@ import { AppError } from "../errors";
 import { logger } from "../logger";
 import { fetchTokens } from "../market/dexscreener";
 import { redis } from "../redis";
-import { lamportsOf, sendSolanaLamports, simulateTransaction, simulationReason, solanaKeyAddress, waitForSolanaTx } from "../solana";
+import { lamportsOf, sendSolanaLamports, simulateTransaction, simulationReason, solanaKeyAddress } from "../solana";
 
 /**
  * Who pays for Solana network costs.
@@ -124,8 +124,13 @@ export async function topUpSol(args: { userId: string; address: string; lamports
   }
   if (vaultBalance < VAULT_LOW_LAMPORTS) logger.warn({ vault, lamports: String(vaultBalance) }, "The Solana gas vault is running low");
 
-  const signature = await sendSolanaLamports(secret, args.address, lamports);
-  await waitForSolanaTx(signature);
+  let signature: string;
+  try {
+    signature = await sendSolanaLamports(secret, args.address, lamports);
+  } catch (err) {
+    logger.warn({ purpose: args.purpose, err: err instanceof Error ? err.message : err }, "Solana gas top-up didn't land");
+    throw new AppError(503, "gas_unavailable", "Solana is busy and the app's network-fee top-up didn't go through. Nothing left your wallet; try again in a moment.");
+  }
   const price = await solPriceUsd();
   const costUsd = D(fromBaseUnits(lamports, SOL_DECIMALS)).mul(price).toFixed();
   await db().insert(schema.gasTopups).values({ userId: args.userId, chain: "solana", amountWei: String(lamports), costUsd, txHash: signature, tradeId: args.tradeId ?? null });

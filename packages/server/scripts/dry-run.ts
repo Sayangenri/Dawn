@@ -159,7 +159,7 @@ async function main() {
 
   // Perps: the margin deposit transaction, and every request type the app signs.
   const deposit = await buildPacificaDeposit(wallet, 10_000_000n);
-  rows.push({ move: "perps: deposit $10 margin", app: "built", sim: await simulate(deposit), ...policyCells(live, repo, "signAndSendTransaction", deposit) });
+  rows.push({ move: "perps: deposit $10 margin", app: "built", sim: await simulate(deposit), ...policyCells(live, repo, "signTransaction", deposit) });
   for (const type of PACIFICA_SIGNED_TYPES) {
     const message = pacificaMessage(type, { symbol: "BTC", amount: "1" }, Date.now());
     rows.push({ move: `perps: sign ${type}`, app: "-", sim: "-", live: verdict(evaluateMessage(live, message)), repo: verdict(evaluateMessage(repo, message)) });

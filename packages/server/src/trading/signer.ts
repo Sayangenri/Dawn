@@ -10,7 +10,7 @@ import { AppError } from "../errors";
 import { logger } from "../logger";
 import { fetchTokens } from "../market/dexscreener";
 import { evmClient, viemChain } from "../onchain";
-import { lamportsOf, waitForSolanaTx } from "../solana";
+import { broadcastUntilLanded, lamportsOf, SolanaNotLandedError, waitForSolanaTx } from "../solana";
 import { ensureSolForTransaction } from "./solana-gas";
 import { sendSponsored, sponsorshipConfigured } from "./sponsor";
 
@@ -234,6 +234,21 @@ export async function performServerStep(wallets: SigningWallets, step: ExecStep,
             });
         // A later step usually relies on this one (an order on a token account it creates), so it has to land first.
         const land = async (sponsor: boolean) => {
+          if (!sponsor) {
+            // The wallet pays its own fee, so the app can send it: signed by Privy, then broadcast until it lands.
+            const { signed_transaction } = await privy()
+              .wallets()
+              .solana()
+              .signTransaction(wallets.solanaWalletId!, { transaction: step.transactionBase64, authorization_context: authContext() });
+            try {
+              return { id: step.id, txHash: await broadcastUntilLanded(signed_transaction) };
+            } catch (err) {
+              if (err instanceof SolanaNotLandedError) {
+                throw new AppError(503, "not_landed", "Solana is busy and this didn't land in time. Nothing moved; try again in a moment.");
+              }
+              throw err;
+            }
+          }
           const { hash } = await send(sponsor);
           await waitForSolanaTx(hash);
           return { id: step.id, txHash: hash };
