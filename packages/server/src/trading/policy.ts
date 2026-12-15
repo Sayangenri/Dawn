@@ -112,6 +112,12 @@ export const PRIVY_SYSTEM_INSTRUCTIONS = [
   "TransferWithSeed",
 ] as const;
 
+/**
+ * When the app's payer covers a Jupiter swap, Jupiter has the wallet pay part of that cost back to the payer in SOL
+ * (about 0.00075 SOL seen). That's the one SOL transfer a wallet may make, to the payer only, up to this.
+ */
+export const MAX_PAYER_REFUND_LAMPORTS = 10_000_000n;
+
 /** Token-program instructions venues send at the top level: delegations (Flash), revokes, and account setup. */
 const AGENT_TOKEN_INSTRUCTIONS = ["Approve", "ApproveChecked", "Revoke", "SyncNative", "InitializeAccount3", "InitializeImmutableOwner"];
 
@@ -124,7 +130,7 @@ const AGENT_TOKEN_INSTRUCTIONS = ["Approve", "ApproveChecked", "Revoke", "SyncNa
  * - An agent's wallet (`returnTo` set, the owner's USDC token account): the token programs aren't allowed as a
  *   whole. Only the setup instructions venues use are, plus exactly one transfer: USDC, to the owner.
  */
-export const solanaRules = (opts: { returnTo?: string } = {}) => {
+export const solanaRules = (opts: { returnTo?: string; payer?: string | null } = {}) => {
   const agent = !!opts.returnTo;
   const tokenPrograms: string[] = [SOLANA_PROGRAMS.token, SOLANA_PROGRAMS.token2022];
   const programs = agent ? SOLANA_ALLOWED_PROGRAMS.filter((p) => !tokenPrograms.includes(p)) : [...SOLANA_ALLOWED_PROGRAMS];
@@ -144,12 +150,30 @@ export const solanaRules = (opts: { returnTo?: string } = {}) => {
         },
       ],
     })),
+    // No SOL transfer is ever large. Privy has no "not equal" test, so the one allowed transfer (below) can't be carved
+    // out of a deny; instead every transfer over the cap is denied, and any other transfer simply has no ALLOW.
     ...SOLANA_TX_METHODS.map((method) => ({
-      name: `No direct SOL sends (${method})`,
+      name: `No large SOL sends (${method})`,
       method,
       action: "DENY" as const,
-      conditions: [{ field_source: "solana_system_program_instruction" as const, field: "instructionName" as const, operator: "in" as const, value: ["Transfer"] }],
+      conditions: [
+        { field_source: "solana_system_program_instruction" as const, field: "instructionName" as const, operator: "eq" as const, value: "Transfer" },
+        { field_source: "solana_system_program_instruction" as const, field: "Transfer.lamports" as const, operator: "gt" as const, value: MAX_PAYER_REFUND_LAMPORTS.toString() },
+      ],
     })),
+    ...(opts.payer
+      ? SOLANA_TX_METHODS.map((method) => ({
+          // All three hold at once: a transfer, to the app's own payer, no more than the cap.
+          name: `Repay fee payer (${method})`,
+          method,
+          action: "ALLOW" as const,
+          conditions: [
+            { field_source: "solana_system_program_instruction" as const, field: "instructionName" as const, operator: "eq" as const, value: "Transfer" },
+            { field_source: "solana_system_program_instruction" as const, field: "Transfer.to" as const, operator: "eq" as const, value: opts.payer! },
+            { field_source: "solana_system_program_instruction" as const, field: "Transfer.lamports" as const, operator: "lte" as const, value: MAX_PAYER_REFUND_LAMPORTS.toString() },
+          ],
+        }))
+      : []),
     ...SOLANA_TX_METHODS.map((method) => ({
       name: `Known programs only (${method})`,
       method,
@@ -159,14 +183,14 @@ export const solanaRules = (opts: { returnTo?: string } = {}) => {
     ...(agent
       ? SOLANA_TX_METHODS.flatMap((method) => [
           {
-            name: `Token account setup and delegations (${method})`,
+            name: `Token setup (${method})`,
             method,
             action: "ALLOW" as const,
             conditions: [{ field_source: "solana_token_program_instruction" as const, field: "instructionName" as const, operator: "in" as const, value: AGENT_TOKEN_INSTRUCTIONS }],
           },
           {
             // All three must hold at once: a transfer, to the owner's USDC account, of USDC.
-            name: `USDC back to the owner only (${method})`,
+            name: `USDC to owner only (${method})`,
             method,
             action: "ALLOW" as const,
             conditions: [
@@ -209,4 +233,4 @@ export const solanaRules = (opts: { returnTo?: string } = {}) => {
 };
 
 /** An agent's wallet: the usual rules, plus one way out, USDC back to its owner. */
-export const agentSolanaRules = (ownerUsdcAccount: string) => solanaRules({ returnTo: ownerUsdcAccount });
+export const agentSolanaRules = (ownerUsdcAccount: string, payer?: string | null) => solanaRules({ returnTo: ownerUsdcAccount, payer });

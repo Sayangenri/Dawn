@@ -25,6 +25,7 @@ import {
   tokenDelta,
   transactionId,
 } from "../solana";
+import { MAX_PAYER_REFUND_LAMPORTS } from "../trading/policy";
 import { feePayerAddress, feePayerSecret, payerBudgetLeft, recordPayerSpend } from "../trading/solana-gas";
 import type { AdvanceResult, ExecContext, ProviderQuote, RouteProvider, RouteRequest, StatusInput, StatusUpdate } from "./types";
 import { completedStep } from "./types";
@@ -84,12 +85,6 @@ const JITO_TIP_ACCOUNTS = [
   "DttWaMuVvTiduZRnguLF7jNxTgiMBZ1hyAumKUiL2KRL",
   "3AVi9Tg9Uo68tJfuvoKvqKNWKkC5wPdSSdeBnizKZ6jT",
 ];
-
-/**
- * When the app's payer covers a swap, Jupiter has the wallet pay part of that cost back to the payer in SOL
- * (about 0.00075 SOL seen). That's the one SOL transfer out of the wallet allowed, to the payer only, up to this.
- */
-export const MAX_PAYER_REFUND_LAMPORTS = 10_000_000n;
 
 /** SOL the swap has the wallet send to the app's payer. Throws when it's more than the refund cap. */
 export function payerRefundLamports(tx: DecodedTransaction, taker: string, payer: string): bigint {

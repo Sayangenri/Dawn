@@ -11,6 +11,7 @@
 import { env } from "../src/env";
 import { evmRules, solanaRules } from "../src/trading/policy";
 import { privy } from "../src/trading/signer";
+import { feePayerAddress } from "../src/trading/solana-gas";
 
 async function main() {
   const e = env();
@@ -20,6 +21,9 @@ async function main() {
   // Owned by the signer, as Privy recommends, so the app secret alone can't loosen these rules.
   const owner_id = e.PRIVY_SIGNER_ID;
   const authorization_context = { authorization_private_keys: [e.PRIVY_AUTHORIZATION_KEY] };
+  // Jupiter has the wallet repay the app's payer a little SOL when the payer covers fees; the policy allows that.
+  const payer = await feePayerAddress();
+  if (!payer) console.log("No fee payer key set: the Solana policy won't allow any SOL transfer.");
 
   if (e.PRIVY_POLICY_IDS) {
     const id = e.PRIVY_POLICY_IDS.split(",")[0]!.trim();
@@ -32,10 +36,10 @@ async function main() {
 
   if (e.PRIVY_SOLANA_POLICY_IDS) {
     const id = e.PRIVY_SOLANA_POLICY_IDS.split(",")[0]!.trim();
-    const updated = await client.policies().update(id, { rules: solanaRules(), authorization_context });
+    const updated = await client.policies().update(id, { rules: solanaRules({ payer }), authorization_context });
     console.log(`Updated Solana policy: ${updated.rules.length} rules.`);
   } else {
-    const created = await client.policies().create({ version: "1.0", name: "Dawn Markets app signer (Solana)", chain_type: "solana", owner_id, rules: solanaRules() });
+    const created = await client.policies().create({ version: "1.0", name: "Dawn Markets app signer (Solana)", chain_type: "solana", owner_id, rules: solanaRules({ payer }) });
     console.log(`PRIVY_SOLANA_POLICY_IDS=${created.id}`);
   }
 }

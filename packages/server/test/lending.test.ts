@@ -18,7 +18,7 @@ vi.hoisted(() => {
   process.env.REDIS_URL ??= "redis://localhost:6379/15";
 });
 
-const { agentSolanaRules, pacificaMessageSuffix, PRIVY_SYSTEM_INSTRUCTIONS, solanaRules, SOLANA_ALLOWED_PROGRAMS } = await import("../src/trading/policy");
+const { agentSolanaRules, MAX_PAYER_REFUND_LAMPORTS, pacificaMessageSuffix, PRIVY_SYSTEM_INSTRUCTIONS, solanaRules, SOLANA_ALLOWED_PROGRAMS } = await import("../src/trading/policy");
 const { pacificaMessage } = await import("../src/perps/pacifica");
 
 type Rule = ReturnType<typeof solanaRules>[number];
@@ -93,7 +93,7 @@ describe("Solana signing policy", () => {
     expect(programs).not.toContain(SOLANA_PROGRAMS.system);
     const denied = conditionValues(rules.find((r) => r.name.startsWith("No direct token moves")))[0] as string[];
     expect(denied).toEqual(expect.arrayContaining(["Transfer", "TransferChecked", "Burn", "CloseAccount", "SetAuthority"]));
-    expect(rules.some((r) => r.name.startsWith("USDC back to the owner"))).toBe(false);
+    expect(rules.some((r) => r.name.startsWith("USDC to owner"))).toBe(false);
   });
 
   it("gives an agent's wallet exactly one way out: USDC, to its owner's USDC account", () => {
@@ -104,7 +104,7 @@ describe("Solana signing policy", () => {
     expect(programs).not.toContain(SOLANA_PROGRAMS.token);
     expect(programs).not.toContain(SOLANA_PROGRAMS.token2022);
     expect(programs.length).toBe(SOLANA_ALLOWED_PROGRAMS.length - 2);
-    const way = rules.filter((r) => r.name.startsWith("USDC back to the owner"));
+    const way = rules.filter((r) => r.name.startsWith("USDC to owner"));
     expect(way.length).toBe(2);
     for (const rule of way) {
       expect(rule.action).toBe("ALLOW");
@@ -118,6 +118,40 @@ describe("Solana signing policy", () => {
     const denied = conditionValues(rules.find((r) => r.name.startsWith("No direct token moves")))[0] as string[];
     expect(denied).not.toContain("TransferChecked");
     expect(denied).toContain("Transfer");
+  });
+
+  it("allows one SOL transfer: a capped fee repayment to the app's own payer", () => {
+    const payer = "4e1y9WB2DFAxQqGCxuX4zA32fo4XBR1uFM8U5ULQY1sF";
+    for (const rules of [solanaRules({ payer }), agentSolanaRules("owner-usdc-account", payer)]) {
+      const allow = rules.filter((r) => r.name.startsWith("Repay fee payer"));
+      expect(allow.length).toBe(2);
+      for (const rule of allow) {
+        expect(rule.action).toBe("ALLOW");
+        expect(rule.conditions).toEqual([
+          expect.objectContaining({ field: "instructionName", operator: "eq", value: "Transfer" }),
+          expect.objectContaining({ field: "Transfer.to", operator: "eq", value: payer }),
+          expect.objectContaining({ field: "Transfer.lamports", operator: "lte", value: MAX_PAYER_REFUND_LAMPORTS.toString() }),
+        ]);
+      }
+      const deny = rules.filter((r) => r.name.startsWith("No large SOL sends"));
+      expect(deny.length).toBe(2);
+      for (const rule of deny) {
+        expect(rule.action).toBe("DENY");
+        expect(rule.conditions).toEqual([
+          expect.objectContaining({ field: "instructionName", operator: "eq", value: "Transfer" }),
+          expect.objectContaining({ field: "Transfer.lamports", operator: "gt", value: MAX_PAYER_REFUND_LAMPORTS.toString() }),
+        ]);
+      }
+    }
+    // Without a payer there's no ALLOW for any SOL transfer at all, so Privy refuses every one.
+    expect(solanaRules().some((r) => r.name.startsWith("Repay fee payer"))).toBe(false);
+  });
+
+  it("keeps every rule name under Privy's 50-character limit", () => {
+    const payer = "4e1y9WB2DFAxQqGCxuX4zA32fo4XBR1uFM8U5ULQY1sF";
+    for (const rules of [solanaRules({ payer }), agentSolanaRules("owner-usdc-account", payer)]) {
+      for (const rule of rules) expect(rule.name.length, rule.name).toBeLessThan(50);
+    }
   });
 
   it("names System Program instructions only as Privy spells them, for people and agents", () => {

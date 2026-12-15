@@ -8,6 +8,7 @@ import { closeDb, db, schema } from "../src/db/client";
 import { env } from "../src/env";
 import { agentSolanaRules } from "../src/trading/policy";
 import { privy } from "../src/trading/signer";
+import { feePayerAddress } from "../src/trading/solana-gas";
 import { ownerUsdcAccount } from "../src/trading/solana-wallet";
 
 async function main() {
@@ -15,6 +16,7 @@ async function main() {
   if (!e.PRIVY_AUTHORIZATION_KEY) throw new Error("PRIVY_AUTHORIZATION_KEY is needed to change policies.");
   const authorization_context = { authorization_private_keys: [e.PRIVY_AUTHORIZATION_KEY] };
   const shared = new Set((e.PRIVY_SOLANA_POLICY_IDS ?? "").split(",").map((p) => p.trim()).filter(Boolean));
+  const payer = await feePayerAddress();
   const agents = await db().select().from(schema.agents);
   for (const agent of agents) {
     const [wallet, owner] = await Promise.all([
@@ -38,7 +40,7 @@ async function main() {
       continue;
     }
     const returnTo = await ownerUsdcAccount(owner.address);
-    const updated = await privy().policies().update(policyId, { rules: agentSolanaRules(returnTo), authorization_context });
+    const updated = await privy().policies().update(policyId, { rules: agentSolanaRules(returnTo, payer), authorization_context });
     console.log(`${wallet.address}: policy updated, ${updated.rules.length} rules, USDC returns to ${returnTo}`);
   }
   await closeDb();

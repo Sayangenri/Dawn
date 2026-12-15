@@ -25,6 +25,7 @@ import { logger } from "../logger";
 import { CHANNELS, publish } from "../redis";
 import { reputationOf } from "../reputation";
 import { agentSolanaRules } from "../trading/policy";
+import { feePayerAddress } from "../trading/solana-gas";
 import { ownerUsdcAccount, prepareAgentReturn, submitSignedSolanaTx } from "../trading/solana-wallet";
 import { isPaperMode, signerStatus, usdcBalance } from "../trading/service";
 import { loadSigningWallets, performServerStep, privy, serverSigningConfigured, solanaSigningConfigured } from "../trading/signer";
@@ -181,7 +182,7 @@ async function createAgentWallets(owner: UserRow, user: UserRow) {
   if (!ownerSolana) throw conflict("wallet_not_ready", "Your wallet is still being set up. Try again in a moment.");
   const signer = e.PRIVY_SIGNER_ID!;
   const returnTo = await ownerUsdcAccount(ownerSolana.address);
-  const policy = await privy().policies().create({ version: "1.0", name: `Dawn Markets agent ${user.username}`, chain_type: "solana", owner_id: signer, rules: agentSolanaRules(returnTo) });
+  const policy = await privy().policies().create({ version: "1.0", name: `Dawn Markets agent ${user.username}`, chain_type: "solana", owner_id: signer, rules: agentSolanaRules(returnTo, await feePayerAddress()) });
   const solana = await privy().wallets().create({ chain_type: "solana", owner_id: signer, policy_ids: [policy.id] });
   await db().insert(schema.wallets).values({ userId: user.id, chainType: "solana", address: solana.address, isEmbedded: true, privyWalletId: solana.id });
   const evm = await privy().wallets().create({ chain_type: "ethereum", owner_id: signer, policy_ids: [e.PRIVY_POLICY_IDS!.split(",")[0]!.trim()] });
