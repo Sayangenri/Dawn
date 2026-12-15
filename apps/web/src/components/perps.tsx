@@ -4,7 +4,9 @@ import { AssetIcon } from "./asset-icon";
 import {
   formatPrice,
   formatUsd,
+  PACIFICA,
   perpLiquidationPrice,
+  perpMaxCollateral,
   perpOrderProblem,
   type PerpMarketView,
   type PerpPositionView,
@@ -220,6 +222,16 @@ export function OrderPanel({ market }: { market: PerpMarketView }) {
   const wallet = balance.data ? Number(balance.data.spendable) : null;
   const spendable = wallet === null ? null : wallet + inPerps;
   const short = spendable !== null && collateralUsd > spendable;
+  const maxCollateral =
+    wallet === null
+      ? null
+      : perpMaxCollateral({
+          walletUsd: wallet,
+          inPerpsUsd: inPerps,
+          leverage,
+          openFeePct: market.openFeePct,
+          minDepositUsd: PACIFICA.minDepositUsd,
+        });
 
   return (
     <div className="rounded-2xl border border-line bg-surface p-4">
@@ -241,13 +253,27 @@ export function OrderPanel({ market }: { market: PerpMarketView }) {
       >
         Collateral (USDC)
       </label>
-      <input
-        id="perp-collateral"
-        inputMode="decimal"
-        value={collateral}
-        onChange={(e) => setCollateral(e.target.value.replace(/[^0-9.]/g, ""))}
-        className="num mt-1 w-full rounded-xl border border-line bg-bg px-3 py-2"
-      />
+      <div className="mt-1 flex gap-2">
+        <input
+          id="perp-collateral"
+          inputMode="decimal"
+          value={collateral}
+          onChange={(e) =>
+            setCollateral(e.target.value.replace(/[^0-9.]/g, ""))
+          }
+          className="num w-full rounded-xl border border-line bg-bg px-3 py-2"
+        />
+        <Button
+          variant="secondary"
+          type="button"
+          disabled={!maxCollateral}
+          onClick={() =>
+            maxCollateral && setCollateral(maxCollateral.toFixed(2))
+          }
+        >
+          Max
+        </Button>
+      </div>
       {spendable !== null && (
         <p className="mt-1 text-xs text-muted">
           Available: {formatUsd(spendable)}

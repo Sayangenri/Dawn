@@ -161,6 +161,26 @@ export function perpLiquidationPrice(p: {
   );
 }
 
+/** Extra margin the server asks for on top of collateral and the opening fee, for a fill a little off the mark. */
+export const PERP_MARGIN_CUSHION = 0.01;
+
+/**
+ * The most collateral that can go into a new position: what the perps account has free, plus the wallet when a
+ * deposit is possible (Pacifica takes at least its minimum), less the opening fee and cushion the server adds.
+ * Rounded down to the cent.
+ */
+export function perpMaxCollateral(p: {
+  walletUsd: number;
+  inPerpsUsd: number;
+  leverage: number;
+  openFeePct: number;
+  minDepositUsd: number;
+}): number {
+  const usable = p.walletUsd >= p.minDepositUsd ? p.walletUsd + p.inPerpsUsd : p.inPerpsUsd;
+  const perDollar = 1 + (p.leverage * p.openFeePct) / 100 + PERP_MARGIN_CUSHION;
+  return Math.max(0, Math.floor((usable / perDollar) * 100) / 100);
+}
+
 /** Why an order can't go, or null if it can. */
 export function perpOrderProblem(
   market: Pick<

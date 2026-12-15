@@ -76,9 +76,18 @@ async function solPriceUsd(): Promise<string> {
  * account can't be paid for. The token program says "insufficient funds" when USDC is short, which more SOL
  * wouldn't fix, so that wording doesn't count: otherwise a short USDC balance would burn the day's top-ups.
  */
-export function isSolShortfall(err: unknown, logs: string[]): boolean {
-  if (/InsufficientFundsForFee|InsufficientFundsForRent|AccountNotFound/.test(JSON.stringify(err ?? ""))) return true;
+export function isSolShortfall(err: unknown, logs: string[], payerEmpty = false): boolean {
+  const text = JSON.stringify(err ?? "");
+  if (/InsufficientFundsForFee|InsufficientFundsForRent|AccountNotFound/.test(text)) return true;
+  // Current validators report a fee payer that holds no SOL at all as InvalidAccountForFee. The same error also
+  // means a fee payer that isn't a plain wallet, which SOL wouldn't fix, so it only counts when the wallet is empty.
+  if (payerEmpty && /InvalidAccountForFee/.test(text)) return true;
   return logs.some((line) => /insufficient lamports/i.test(line));
+}
+
+/** Whether a simulation's fee-payer error is worth checking the wallet's balance for. */
+export function mayBeEmptyPayer(err: unknown): boolean {
+  return /InvalidAccountForFee/.test(JSON.stringify(err ?? ""));
 }
 
 /** "Transfer: insufficient lamports 1000, need 24000000" says exactly how much a rent payment was short. */
@@ -141,7 +150,8 @@ export async function ensureSolForTransaction(args: { userId: string; address: s
       }
       return;
     }
-    if (!isSolShortfall(sim.err, sim.logs)) {
+    const payerEmpty = mayBeEmptyPayer(sim.err) && (await lamportsOf(args.address).catch(() => null)) === 0n;
+    if (!isSolShortfall(sim.err, sim.logs, payerEmpty)) {
       logger.warn({ purpose: args.purpose, reason: simulationReason(sim) }, "Solana transaction would fail");
       throw new AppError(422, "would_fail", "This transaction would fail right now, so nothing was sent.");
     }

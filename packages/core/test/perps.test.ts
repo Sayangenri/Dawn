@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pacificaAssetClass, perpLiquidationPrice, perpOpenSchema, perpOrderProblem, perpPnlUsd, roundToLot, roundToTick } from "../src/perps";
+import { PERP_MARGIN_CUSHION, pacificaAssetClass, perpLiquidationPrice, perpMaxCollateral, perpOpenSchema, perpOrderProblem, perpPnlUsd, roundToLot, roundToTick } from "../src/perps";
 import { PERP_ICONS } from "../src/perp-icons";
 
 const market = { symbol: "BTC", minLeverage: 1, maxLeverage: 50, minPositionUsd: 100, isOpen: true };
@@ -67,5 +67,22 @@ describe("perp logos", () => {
   it("files pre-IPO and memory-chip markets under stocks", () => {
     expect(pacificaAssetClass("ANT")).toBe("equity");
     expect(pacificaAssetClass("DRAM")).toBe("equity");
+  });
+});
+
+describe("perps Max collateral", () => {
+  const base = { leverage: 10, openFeePct: 0.04, minDepositUsd: 10 };
+  it("leaves room for the opening fee and cushion, so the server's margin check passes", () => {
+    const max = perpMaxCollateral({ ...base, walletUsd: 10.6, inPerpsUsd: 0 });
+    const need = max + (max * base.leverage * base.openFeePct) / 100 + max * PERP_MARGIN_CUSHION;
+    expect(need).toBeLessThanOrEqual(10.6);
+    expect(max).toBeGreaterThan(10.4);
+  });
+  it("counts the perps account too", () => {
+    expect(perpMaxCollateral({ ...base, walletUsd: 20, inPerpsUsd: 5 })).toBeGreaterThan(perpMaxCollateral({ ...base, walletUsd: 20, inPerpsUsd: 0 }));
+  });
+  it("leaves the wallet out when it's below the smallest deposit", () => {
+    expect(perpMaxCollateral({ ...base, walletUsd: 8, inPerpsUsd: 5 })).toBe(perpMaxCollateral({ ...base, walletUsd: 0, inPerpsUsd: 5 }));
+    expect(perpMaxCollateral({ ...base, walletUsd: 8, inPerpsUsd: 0 })).toBe(0);
   });
 });

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  PERP_MARGIN_CUSHION,
   D,
   PACIFICA,
   perpLiquidationPrice,
@@ -369,7 +370,7 @@ export async function openPerp(userId: string, input: PerpOpenInput, opts: { age
     const [row] = await db().insert(schema.perpPositions).values({ ...base, status: "pending", isPaper: false, baseQty: amount, feesUsd: openFee.toFixed(6) }).returning();
     try {
       // Margin, plus the opening fee and a small cushion for the fill landing a little off the mark.
-      await ensureMargin(wallets, userId, input.collateralUsd + openFee + input.collateralUsd * 0.01);
+      await ensureMargin(wallets, userId, input.collateralUsd + openFee + input.collateralUsd * PERP_MARGIN_CUSHION);
       await prepareMarket(wallets, userId, market, input.leverage);
       const builder = await builderFields(wallets, userId);
       const res = await pacificaSigned<{ order_id?: number }>(
