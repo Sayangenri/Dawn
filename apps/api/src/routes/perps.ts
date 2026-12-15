@@ -4,11 +4,13 @@ import {
   perpOpenSchema,
   perpSymbolSchema,
   perpTpSlSchema,
+  perpTransferSchema,
   perpWithdrawSchema,
 } from "@dawn/core";
 import {
   badRequest,
   closePerp,
+  depositPerpBalance,
   listPerps,
   notFound,
   openPerp,
@@ -76,6 +78,15 @@ export async function registerPerpRoutes(app: FastifyInstance) {
     async (req) => {
       const user = await requireTrader(req);
       return withdrawPerpBalance(user.id, perpWithdrawSchema.parse(req.body));
+    },
+  );
+
+  app.post(
+    "/v1/perps/account/deposit",
+    { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } },
+    async (req) => {
+      const user = await requireTrader(req);
+      return depositPerpBalance(user.id, perpTransferSchema.parse(req.body));
     },
   );
 

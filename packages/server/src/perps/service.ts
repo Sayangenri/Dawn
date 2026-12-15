@@ -685,6 +685,25 @@ export async function perpAccount(userId: string): Promise<PerpAccountView> {
   };
 }
 
+/**
+ * Moves USDC from the wallet into the Pacifica account, ready to trade with. Pacifica takes at least its minimum
+ * per deposit. Returns once the transaction lands; Pacifica credits it within about a minute (shown as pending).
+ */
+export async function depositPerpBalance(userId: string, input: { amountUsd?: string; max?: boolean }): Promise<PerpAccountView> {
+  if (isPaperMode()) throw badRequest("paper_mode", "Paper perps trade straight from your paper balance, so there's nothing to move.");
+  const wallets = await liveWallets(userId);
+  await withLock(userId, async () => {
+    const wallet = D((await usdcBalance(userId)).spendable);
+    const amount = (input.max ? wallet : D(input.amountUsd ?? 0)).toDecimalPlaces(6, 1);
+    if (amount.lt(PACIFICA.minDepositUsd)) throw badRequest("too_small", `Pacifica takes deposits of at least $${PACIFICA.minDepositUsd}.`);
+    if (amount.gt(wallet)) throw conflict("insufficient_balance", `Your wallet has $${wallet.toFixed(2)} to move.`);
+    const transactionBase64 = await buildPacificaDeposit(wallets.solanaAddress!, BigInt(amount.mul(1e6).toFixed(0)));
+    const sent = await performServerStep(wallets, { id: "pacifica-deposit", kind: "svm_tx", chain: "solana", label: "Move USDC to perps", transactionBase64, broadcast: true, sponsor: true }, ctxFor(userId));
+    await audit(userId, "perp_deposit", { amountUsd: amount.toFixed(6), tx: sent.txHash, manual: true });
+  });
+  return perpAccount(userId);
+}
+
 /** Moves USDC from the Pacifica account back to the wallet. Pacifica only ever pays out to the account's own wallet. */
 export async function withdrawPerpBalance(userId: string, input: { amountUsd?: string; max?: boolean }): Promise<PerpAccountView> {
   if (isPaperMode()) throw badRequest("paper_mode", "Paper perps trade straight from your paper balance, so there's nothing to withdraw.");

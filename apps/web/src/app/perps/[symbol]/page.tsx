@@ -8,6 +8,7 @@ import {
   ASSET_LABELS,
   MarketHours,
   OrderPanel,
+  PerpWallet,
   PerpChart,
   PerpPositions,
   compactUsd,
@@ -102,6 +103,7 @@ export default function PerpMarketPage() {
         </div>
         {/* On phones the order panel follows the chart; on wide screens it sits beside both. */}
         <div className="lg:col-start-2 lg:row-span-2 lg:row-start-1">
+          <PerpWallet />
           <OrderPanel key={m.symbol} market={m} />
         </div>
         <div className="min-w-0 lg:col-start-1">

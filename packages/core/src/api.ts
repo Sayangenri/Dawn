@@ -110,6 +110,7 @@ export class ApiClient {
   perpCandles = (symbol: string, tf: Timeframe) => this.request<{ items: Candle[] }>("GET", `/v1/perps/markets/${encodeURIComponent(symbol)}/candles`, { query: { tf } });
   perpAccount = () => this.request<PerpAccountView>("GET", "/v1/perps/account");
   withdrawPerpBalance = (body: { amountUsd?: string; max?: boolean }) => this.request<PerpAccountView>("POST", "/v1/perps/account/withdraw", { body });
+  depositPerpBalance = (body: { amountUsd?: string; max?: boolean }) => this.request<PerpAccountView>("POST", "/v1/perps/account/deposit", { body });
   perpPositions = (status?: "open" | "closed") => this.request<{ items: PerpPositionView[] }>("GET", "/v1/perps/positions", { query: status ? { status } : {} });
   openPerp = (body: PerpOpenInput) => this.request<PerpPositionView>("POST", "/v1/perps/positions", { body });
   closePerp = (id: string, percent = 100) => this.request<PerpPositionView>("POST", `/v1/perps/positions/${id}/close`, { body: { percent } });

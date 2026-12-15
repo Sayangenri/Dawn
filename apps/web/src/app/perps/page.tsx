@@ -8,7 +8,7 @@ import { DesksSwitch } from "@/components/lending";
 import {
   ASSET_LABELS,
   MarketHours,
-  PerpAccountCard,
+  PerpWallet,
   PerpPositions,
   compactUsd,
 } from "@/components/perps";
@@ -58,7 +58,7 @@ export default function PerpsPage() {
           Long or short stocks, crypto, FX and metals with leverage, around the
           clock. Margined in USDC on Solana through Pacifica.
         </p>
-        {status === "in" && <PerpAccountCard />}
+        {status === "in" && <PerpWallet />}
         {status === "in" && (
           <Segmented
             className="mb-4"

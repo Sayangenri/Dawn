@@ -8,6 +8,7 @@ import {
   perpLiquidationPrice,
   perpMaxCollateral,
   perpOrderProblem,
+  type PerpAccountView,
   type PerpMarketView,
   type PerpPositionView,
   type PerpSide,
@@ -22,7 +23,7 @@ import {
   type UTCTimestamp,
 } from "lightweight-charts";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useBalance, useConfig } from "@/lib/hooks";
@@ -622,56 +623,201 @@ export function PerpPositions({
 }
 
 /**
- * Margin parked in the Pacifica account: what's there, and a way back to the wallet. Pacifica only ever pays a
- * withdrawal to the account's own wallet, so there's no address to choose.
+ * The two places perps money sits: the spot wallet and the Pacifica account. Shows both, and moves USDC between
+ * them either way. Pacifica only ever pays a withdrawal to the account's own wallet, so there's no address to choose.
  */
-export function PerpAccountCard() {
+export function PerpWallet() {
+  const { status } = useAuth();
   const config = useConfig();
-  const queryClient = useQueryClient();
+  const balance = useBalance();
+  const [open, setOpen] = useState(false);
+  const close = useCallback(() => setOpen(false), []);
+  const live = status === "in" && config.tradingMode === "live";
   const account = useQuery({
     queryKey: ["perp-account"],
     queryFn: () => api.perpAccount(),
-    enabled: config.tradingMode === "live",
+    enabled: live,
     refetchInterval: 15_000,
   });
-  const withdraw = useMutation({
-    mutationFn: () => api.withdrawPerpBalance({ max: true }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["perp-account"] });
-      void queryClient.invalidateQueries({ queryKey: ["balance"] });
-    },
-  });
+  if (!live) return null;
   const a = account.data;
-  if (config.tradingMode !== "live" || !a) return null;
-  const equity = Number(a.equityUsd);
-  const withdrawable = Number(a.withdrawableUsd);
-  const pending = Number(a.pendingUsd);
-  if (equity <= 0 && pending <= 0) return null;
+  const spot = balance.data ? Number(balance.data.spendable) : null;
+  const perps = a ? Number(a.equityUsd) : null;
+  const free = a ? Number(a.availableUsd) : 0;
+  const pending = a ? Number(a.pendingUsd) : 0;
   return (
     <div className="mb-4 rounded-2xl border border-line bg-surface p-3 text-sm">
       <div className="flex items-center justify-between gap-3">
-        <div>
-          <p className="text-xs text-muted">Perps balance on Pacifica</p>
-          <p className="num font-semibold">{formatUsd(equity)}</p>
-          <p className="text-xs text-faint">
-            {formatUsd(a.availableUsd)} free
-            {pending > 0 && <> · {formatUsd(pending)} arriving</>}
-          </p>
+        <div className="flex gap-6">
+          <div>
+            <p className="text-xs text-muted">Spot wallet</p>
+            <p className="num font-semibold">
+              {spot === null ? "-" : formatUsd(spot)}
+            </p>
+          </div>
+          <div>
+            <p className="text-xs text-muted">Perps</p>
+            <p className="num font-semibold">
+              {perps === null ? "-" : formatUsd(perps)}
+            </p>
+            {a && (pending > 0 || Math.abs(free - (perps ?? 0)) >= 0.01) && (
+              <p className="text-[11px] text-faint">
+                {formatUsd(free)} free
+                {pending > 0 && <> · {formatUsd(pending)} arriving</>}
+              </p>
+            )}
+          </div>
         </div>
         <Button
           variant="secondary"
           className="px-3 py-1.5 text-xs"
-          disabled={withdrawable <= a.withdrawFeeUsd || withdraw.isPending}
-          onClick={() => withdraw.mutate()}
+          disabled={!a || spot === null}
+          onClick={() => setOpen(true)}
         >
-          {withdraw.isPending ? "Withdrawing…" : "Move to wallet"}
+          Transfer
         </Button>
       </div>
-      <p className="mt-2 text-[11px] text-faint">
-        Free margin can go back to your wallet any time; Pacifica charges {formatUsd(a.withdrawFeeUsd)} a withdrawal. Margin in open positions stays until they close.
+      {a && spot !== null && (
+        <Sheet open={open} onClose={close} title="Transfer USDC">
+          <TransferForm account={a} spot={spot} />
+        </Sheet>
+      )}
+    </div>
+  );
+}
+
+type TransferDirection = "in" | "out";
+
+function TransferForm({
+  account,
+  spot,
+}: {
+  account: PerpAccountView;
+  spot: number;
+}) {
+  const queryClient = useQueryClient();
+  const [direction, setDirection] = useState<TransferDirection>("in");
+  const [amount, setAmount] = useState("");
+  const [max, setMax] = useState(false);
+  const perpsFree = Number(account.withdrawableUsd);
+  const available = direction === "in" ? spot : perpsFree;
+  const shown = Math.floor(available * 100) / 100;
+  const value = max ? available : Number(amount) || 0;
+  const problem =
+    value <= 0
+      ? null
+      : value > available + 1e-9
+        ? `You have ${formatUsd(shown)} to move.`
+        : direction === "in" && value < account.minDepositUsd
+          ? `Pacifica takes deposits of at least ${formatUsd(account.minDepositUsd)}.`
+          : direction === "out" && value <= account.withdrawFeeUsd
+            ? `Withdrawals have to be more than Pacifica's ${formatUsd(account.withdrawFeeUsd)} fee.`
+            : null;
+  const move = useMutation({
+    mutationFn: () => {
+      const body = max ? { max: true } : { amountUsd: String(Number(amount)) };
+      return direction === "in"
+        ? api.depositPerpBalance(body)
+        : api.withdrawPerpBalance(body);
+    },
+    onSuccess: () => {
+      setAmount("");
+      setMax(false);
+      void queryClient.invalidateQueries({ queryKey: ["perp-account"] });
+      void queryClient.invalidateQueries({ queryKey: ["balance"] });
+    },
+  });
+  const pick = (d: TransferDirection) => {
+    setDirection(d);
+    setAmount("");
+    setMax(false);
+    move.reset();
+  };
+  const from = direction === "in" ? "Spot wallet" : "Perps";
+  const to = direction === "in" ? "Perps" : "Spot wallet";
+
+  return (
+    <div className="text-sm">
+      <Segmented
+        options={[
+          { value: "in", label: "Spot → Perps" },
+          { value: "out", label: "Perps → Spot" },
+        ]}
+        value={direction}
+        onChange={pick}
+      />
+      <div className="mt-4 grid grid-cols-2 gap-3 rounded-xl border border-line bg-bg p-3">
+        <div>
+          <p className="text-xs text-muted">From {from}</p>
+          <p className="num font-semibold">{formatUsd(shown)}</p>
+          <p className="text-[11px] text-faint">
+            {direction === "in" ? "available" : "free to withdraw"}
+          </p>
+        </div>
+        <div>
+          <p className="text-xs text-muted">To {to}</p>
+          <p className="num font-semibold">
+            {formatUsd(direction === "in" ? Number(account.equityUsd) : spot)}
+          </p>
+        </div>
+      </div>
+      <label className="mt-4 block text-xs text-muted" htmlFor="perp-transfer">
+        Amount (USDC)
+      </label>
+      <div className="mt-1 flex gap-2">
+        <input
+          id="perp-transfer"
+          inputMode="decimal"
+          value={max ? shown.toFixed(2) : amount}
+          onChange={(e) => {
+            setMax(false);
+            setAmount(e.target.value.replace(/[^0-9.]/g, ""));
+          }}
+          placeholder="0.00"
+          className="num w-full rounded-xl border border-line bg-bg px-3 py-2"
+        />
+        <Button
+          variant="secondary"
+          type="button"
+          disabled={available <= 0}
+          onClick={() => setMax(true)}
+        >
+          Max
+        </Button>
+      </div>
+      {direction === "out" && value > account.withdrawFeeUsd && !problem && (
+        <p className="mt-1 text-xs text-muted">
+          You receive about {formatUsd(value - account.withdrawFeeUsd)} after
+          Pacifica&apos;s {formatUsd(account.withdrawFeeUsd)} fee.
+        </p>
+      )}
+      {problem && <p className="mt-1 text-xs text-down">{problem}</p>}
+      <Button
+        className="mt-4 w-full"
+        disabled={value <= 0 || !!problem || move.isPending}
+        onClick={() => move.mutate()}
+      >
+        {move.isPending
+          ? "Moving…"
+          : direction === "in"
+            ? "Move to perps"
+            : "Move to spot wallet"}
+      </Button>
+      {move.isError && (
+        <p className="mt-2 text-xs text-down">{errorMessage(move.error)}</p>
+      )}
+      {move.isSuccess && (
+        <p className="mt-2 text-xs text-up">
+          {direction === "in"
+            ? "Sent. Pacifica credits it within a minute, then it's ready to trade."
+            : "Sent to your spot wallet. It lands within a minute or so."}
+        </p>
+      )}
+      <p className="mt-3 text-[11px] text-faint">
+        {direction === "in"
+          ? `Pacifica takes deposits of at least ${formatUsd(account.minDepositUsd)}. The app covers the network fee.`
+          : `Only free margin can move: margin in open positions stays until they close. Pacifica charges ${formatUsd(account.withdrawFeeUsd)} a withdrawal.`}
       </p>
-      {withdraw.isError && <p className="mt-1 text-xs text-down">{errorMessage(withdraw.error)}</p>}
-      {withdraw.isSuccess && <p className="mt-1 text-xs text-up">Sent to your wallet. It lands within a minute or so.</p>}
     </div>
   );
 }

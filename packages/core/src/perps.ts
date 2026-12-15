@@ -101,6 +101,9 @@ export const perpWithdrawSchema = z
   })
   .refine((v) => v.max || (v.amountUsd && Number(v.amountUsd) > 0), { message: "Enter an amount." });
 
+/** Moving USDC between the wallet and the Pacifica account: an amount, or everything there is. */
+export const perpTransferSchema = perpWithdrawSchema;
+
 export const perpOpenSchema = z.object({
   symbol: perpSymbolSchema,
   side: z.enum(["long", "short"]),
